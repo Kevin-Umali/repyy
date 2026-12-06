@@ -7,7 +7,9 @@ import (
 	"github.com/Kevin-Umali/repyy/internal/app"
 )
 
-var version = "0.8.0-dev"
+const developmentVersion = "0.8.0" // x-release-please-version
+
+var version = developmentVersion + "-dev"
 
 func main() {
 	code, err := app.Run(os.Args[1:], os.Stdout, os.Stderr, version)

@@ -4,7 +4,7 @@ import changelog from "../../../CHANGELOG.md?raw";
 import DocsLayout from "../../layouts/DocsLayout.astro";
 import { getGuide } from "../../data/guides";
 
-const headings = [...changelog.matchAll(/^## \[([^\]]+)\](?: - ([^\r\n]+))?\s*$/gm)];
+const headings = [...changelog.matchAll(/^## \[([^\]]+)\](?:\([^\r\n]*\))?(?: - ([^\r\n]+)| \((\d{4}-\d{2}-\d{2})\))?\s*$/gm)];
 const renderer = await createSatteriMarkdownProcessor();
 const releases = await Promise.all(headings.map(async (heading, index) => {
   const body = changelog.slice(heading.index! + heading[0].length, headings[index + 1]?.index).trim();
@@ -14,7 +14,7 @@ const releases = await Promise.all(headings.map(async (heading, index) => {
   return {
     id,
     label: version === "Unreleased" ? version : `Version ${version}`,
-    title: heading[2] ? `${version} · ${heading[2]}` : version,
+    title: (heading[2] || heading[3]) ? `${version} · ${heading[2] || heading[3]}` : version,
     body,
     html: rendered.code.replace(/(<h[3-6]) id="[^"]*"/g, "$1"),
   };
