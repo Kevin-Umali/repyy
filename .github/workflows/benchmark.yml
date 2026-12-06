@@ -27,6 +27,10 @@ permissions:
 jobs:
   noise:
     name: Recall and noise
+    if: >-
+      github.event_name != 'pull_request' || github.base_ref != 'main' ||
+      github.head_ref != 'release-please--branches--main' ||
+      github.event.pull_request.head.repo.full_name != github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
