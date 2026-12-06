@@ -8,4 +8,6 @@
 **/testdata/**
 # Exact inline CSS/JS bytes are covered by report Content-Security-Policy hashes.
 /site/public/demo/sample/
+# Release Please owns the changelog's Markdown formatting.
+/site/CHANGELOG.md
 /site/dist/

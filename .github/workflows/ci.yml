@@ -41,6 +41,7 @@ jobs:
         with:
           paths: |
             site
+            .release-please-manifest.json
             docs
             demo
             README.md
@@ -86,6 +87,7 @@ jobs:
           python3 site/check_docs.py
 
   test:
+    if: &full-check ${{ !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'main' && github.event.pull_request.head.ref == 'release-please--branches--main' && github.event.pull_request.head.repo.full_name == github.repository) }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -114,6 +116,7 @@ jobs:
   # Small checks share one job. Every step runs even after another fails, so a red run
   # lists every failure at once.
   lint:
+    if: *full-check
     name: Lint and static checks
     runs-on: ubuntu-latest
     steps:
@@ -151,6 +154,7 @@ jobs:
   # Branch protection requires vulnerability-scan and release-config by name, so they
   # stay separate jobs.
   vulnerability-scan:
+    if: *full-check
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -185,7 +189,15 @@ jobs:
           fetch-depth: 0
           filter: blob:none
           persist-credentials: false
+      - name: Validate release PR metadata from trusted base
+        if: &release-pr ${{ github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'main' && github.event.pull_request.head.ref == 'release-please--branches--main' && github.event.pull_request.head.repo.full_name == github.repository }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          git worktree add --quiet --detach "$RUNNER_TEMP/release-base" HEAD^1
+          python3 -I "$RUNNER_TEMP/release-base/scripts/check-release-pr.py" HEAD^1 HEAD
       - id: affected
+        if: *full-check
         uses: ./.github/actions/affected
         with:
           paths: |
@@ -213,17 +225,11 @@ jobs:
   # The check names stay build (<os>) because branch protection requires them. macOS
   # runs on the Intel pool: jobs on GitHub's arm64 macOS pool waited 15 minutes and were
   # cancelled four times on 2026-11-25. Release builds still cross-compile darwin/arm64.
-  build:
-    name: build (${{ matrix.os }})
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
-        include:
-          - os: macos-latest
-            runner: macos-15-intel
-    runs-on: ${{ matrix.runner || matrix.os }}
-    steps:
+  build-linux:
+    name: build (ubuntu-latest)
+    if: *full-check
+    runs-on: ubuntu-latest
+    steps: &build-steps
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.source_ref || github.sha }}
@@ -274,7 +280,20 @@ jobs:
           path: ${{ runner.temp }}/benchmark
           if-no-files-found: ignore
 
+  build-macos:
+    name: build (macos-latest)
+    if: *full-check
+    runs-on: macos-15-intel
+    steps: *build-steps
+
+  build-windows:
+    name: build (windows-latest)
+    if: *full-check
+    runs-on: windows-latest
+    steps: *build-steps
+
   sandbox-image:
+    if: *full-check
     name: Check sandbox image
     runs-on: ubuntu-latest
     steps:
@@ -311,12 +330,14 @@ jobs:
         run: docker run --rm --network none repyy-sandbox:ci version
 
   fuzz:
+    if: *full-check
     name: Fuzz smoke checks
     uses: ./.github/workflows/fuzz.yml
     with:
       source_ref: ${{ inputs.source_ref || github.sha }}
 
   analyze:
+    if: *full-check
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -353,6 +374,7 @@ jobs:
           category: /language:go
 
   analyze-actions:
+    if: *full-check
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -390,18 +412,23 @@ jobs:
 
   passed:
     name: CI passed
-    needs: [site, test, lint, vulnerability-scan, build, sandbox-image, release-config, fuzz, analyze, analyze-actions]
+    needs: [site, test, lint, vulnerability-scan, build-linux, build-macos, build-windows, sandbox-image, release-config, fuzz, analyze, analyze-actions]
     if: always()
     runs-on: ubuntu-latest
     steps:
       - name: Require all applicable checks
         env:
           RESULTS: ${{ toJSON(needs) }}
+          RELEASE_PR: *release-pr
         run: |
           python3 - <<'PY'
           import json, os
           results = json.loads(os.environ['RESULTS'])
-          failed = [name for name, job in results.items() if job['result'] != 'success']
+          skipped = {'test', 'lint', 'vulnerability-scan', 'build-linux', 'build-macos',
+                     'build-windows', 'sandbox-image', 'fuzz', 'analyze', 'analyze-actions'}
+          release_pr = os.environ['RELEASE_PR'] == 'true'
+          failed = [name for name, job in results.items()
+                    if job['result'] != ('skipped' if release_pr and name in skipped else 'success')]
           if failed:
               raise SystemExit('Checks did not pass: ' + ', '.join(failed))
           print('All applicable validation and security checks passed.')

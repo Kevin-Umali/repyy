@@ -2,3 +2,5 @@ dist/
 node_modules/
 .astro/
 public/demo/sample/
+# Release Please writes the changelog. CI checks its contents and builds the site.
+/CHANGELOG.md
