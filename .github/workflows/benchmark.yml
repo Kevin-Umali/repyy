@@ -1,17 +1,17 @@
 name: Benchmark
 
-# Fixture recall, benign controls, and high findings on clean repositories pinned in
-# scripts/hard_benchmark/corpus.json. Fails when a control raises a high finding, recall
-# falls below 58 fixtures, or the clean corpus exceeds its max_high budget.
-# Malware samples are never downloaded here.
-
 on:
   pull_request:
     paths:
+      - cmd/repyy/**
+      - internal/app/**
       - internal/scan/**
       - internal/intel/**
       - internal/manifest/**
       - scripts/hard_benchmark/**
+      - Makefile
+      - go.mod
+      - go.sum
       - .github/workflows/benchmark.yml
   schedule:
     - cron: "17 4 * * 1"
@@ -36,12 +36,18 @@ jobs:
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version-file: go.mod
-      - name: Run the pinned benchmark
+      - name: Scan offline fixtures and controls
+        id: fixtures
         run: make bench
+      - name: Scan pinned clean repositories
+        if: ${{ !cancelled() && steps.fixtures.outcome != 'skipped' }}
+        run: make bench-noise
       - name: Preserve results
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: benchmark-results
-          path: .bench/results.json
+          path: |
+            .bench/results.json
+            .bench/noise/results.json
           retention-days: 30

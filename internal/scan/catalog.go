@@ -225,6 +225,13 @@ func structuredRuleCatalog() []RuleInfo {
 		{"SYMLINK-002", "broken-symlink", "Symbolic link target is unavailable", "Review the link target and packaging.", model.SeverityMedium, model.ConfidenceMedium},
 		{"YARN-001", "package-manager-execution", "Project selects a local Yarn executable", "Inspect the referenced Yarn executable before running yarn commands.", model.SeverityMedium, model.ConfidenceHigh},
 		{"YARN-002", "package-manager-plugin", "Project loads a Yarn plugin", "Inspect the plugin source before running yarn commands.", model.SeverityMedium, model.ConfidenceHigh},
+		{"PKG-012", "package-verification", "npm disables certificate verification", "Enable certificate and package integrity verification before fetching dependencies.", model.SeverityHigh, model.ConfidenceHigh},
+		{"YARN-003", "package-verification", "Yarn disables certificate verification", "Enable certificate and package integrity verification before fetching dependencies.", model.SeverityHigh, model.ConfidenceHigh},
+		{"YARN-004", "package-verification", "Yarn ignores package checksum mismatches", "Enable certificate and package integrity verification before fetching dependencies.", model.SeverityHigh, model.ConfidenceHigh},
+		{"PY-006", "package-verification", "Python package configuration bypasses certificate verification", "Enable certificate and package integrity verification before fetching dependencies.", model.SeverityHigh, model.ConfidenceHigh},
+		{"RUST-006", "package-verification", "Cargo disables certificate revocation checks on Windows", "Enable certificate and package integrity verification before fetching dependencies.", model.SeverityHigh, model.ConfidenceHigh},
+		{"RUBY-003", "package-verification", "Bundler disables certificate verification", "Enable certificate and package integrity verification before fetching dependencies.", model.SeverityHigh, model.ConfidenceHigh},
+		{"PHP-004", "package-verification", "Composer weakens transport verification", "Enable certificate and package integrity verification before fetching dependencies.", model.SeverityHigh, model.ConfidenceHigh},
 	}
 	items := make([]RuleInfo, 0, len(entries))
 	for _, value := range entries {
@@ -260,6 +267,18 @@ var structuredContextDowngrade = sync.OnceValue(func() map[string]bool {
 
 func structuredApplicablePaths(id string) []string {
 	switch {
+	case id == "PKG-012":
+		return []string{".npmrc"}
+	case id == "YARN-003" || id == "YARN-004":
+		return []string{".yarnrc.yml"}
+	case id == "PY-006":
+		return []string{"pip.conf", "pip.ini", "Pipfile", "uv.toml", "pyproject.toml"}
+	case id == "RUST-006":
+		return []string{".cargo/config", ".cargo/config.toml"}
+	case id == "RUBY-003":
+		return []string{".bundle/config"}
+	case id == "PHP-004":
+		return []string{"composer.json"}
 	case id == "AGENT-003":
 		return []string{"*.html", "*.htm", "*.svg"}
 	case strings.HasPrefix(id, "PKG-"), id == "IOC-PKG-*":

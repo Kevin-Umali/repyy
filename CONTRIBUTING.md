@@ -69,13 +69,30 @@ contributor nationality as a malicious signal.
 
 ### Run the benchmark
 
-`make bench` writes every evasion fixture and benign control in `scripts/hard_benchmark/cases.py`
-to a temporary directory and scans it. It then fetches the clean repositories pinned in
-`scripts/hard_benchmark/corpus.json` and counts their high and critical findings. It fails when a
-control raises a high finding, fewer than 58 fixtures are detected, or the clean total exceeds
-`max_high`. The Benchmark workflow runs it on pull requests that touch detection code. Add a fixture
-and a control with each new detection. When a change lowers the clean total, lower the baselines and
-`max_high` with it.
+Run `make bench` for the offline fixture check. It writes the 91 cases from
+`scripts/hard_benchmark/cases.py` and the 30 frozen package-configuration cases to separate
+temporary directories. One Repyy process scans all 121 using its embedded intelligence.
+Building the CLI for the first time requires the Go modules in `go.mod`.
+
+The terminal shows a summary and any failures. Inspect `.bench/results.json` for each case's
+findings and coverage. The check requires complete coverage even when the expected rule fires.
+At baseline `51ec5a2`, `obfuscator-io` detects the expected behavior and reports a skipped dynamic
+string-table rotation. This case fails the coverage check.
+
+When changing a rule, review the individual additions and removals before
+updating `scripts/hard_benchmark/expected.json`. Each entry records the rule, severity, relative
+path, and line. Add a detection fixture and a benign control with each new detection.
+
+To reproduce a shuffled scan, use the recorded seed with the built CLI. For example,
+
+```sh
+python3 scripts/hard_benchmark/run.py --binary bin/repyy --work .bench fixtures config --check --seed 42
+```
+
+Run `make bench-noise` to scan the eight clean repositories pinned in
+`scripts/hard_benchmark/corpus.json`. This command fetches missing checkouts, enforces the
+`max_high` budget, and writes scan times and counts to `.bench/noise/results.json`.
+The Benchmark workflow runs both checks on pull requests that touch detection code.
 
 ### Update the web rule catalog
 

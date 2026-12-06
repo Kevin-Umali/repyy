@@ -1,0 +1,458 @@
+{
+  "baseline_commit": "51ec5a255d481ac55b223f9528ad0ee4493f617c",
+  "review_scope": "Each baseline high or critical finding counted once on the pinned repositories. Repository intent records the apparent purpose of the checked-in content. Claim review assesses the accuracy and priority of the scanner finding.",
+  "summary": {
+    "baseline_high_or_critical": 26,
+    "candidate_high_or_critical": 17,
+    "false_or_overstated": 11,
+    "false_or_overstated_reduced": 9,
+    "supported": 14,
+    "uncertain": 1,
+    "benign_repository_intent": 25,
+    "benign_repository_intent_reduced": 9
+  },
+  "findings": [
+    {
+      "repository": "axios",
+      "path": "tests/unit/adapters/key.pem",
+      "line": 1,
+      "rule_id": "SECRET-001",
+      "fingerprint": "sha256:8630d01804027116a2cf08d8fc2a6edec99775c2940187f98793dfee6aabdf2f",
+      "repository_intent": "benign",
+      "claim_review": "supported",
+      "before": "high",
+      "after": "high",
+      "before_disposition": "review",
+      "after_disposition": "review",
+      "source_evidence": [
+        "tests/README.md:92 and tests/unit/adapters/directAgent.test.js:383"
+      ],
+      "reason": "The TLS tests load actual private key material. The key remains visible for review."
+    },
+    {
+      "repository": "axios",
+      "path": "docs/es/pages/advanced/authentication.md",
+      "line": 93,
+      "rule_id": "SECRET-003",
+      "fingerprint": "sha256:7b1c8e46cee92d9c0e1ab73feb42889c30ca6097347de2bb7ed139d77e96aa88",
+      "repository_intent": "benign",
+      "claim_review": "false_or_overstated",
+      "before": "high",
+      "after": "medium",
+      "before_disposition": "review",
+      "after_disposition": "review",
+      "source_evidence": [
+        "docs/es/pages/advanced/authentication.md:84-94"
+      ],
+      "reason": "The documentation sets an API key to the explicit your-api-key-here placeholder."
+    },
+    {
+      "repository": "axios",
+      "path": "docs/fr/pages/advanced/authentication.md",
+      "line": 93,
+      "rule_id": "SECRET-003",
+      "fingerprint": "sha256:9be9a8dac7c822b1fce161301cc55b42e81b9a1e4aeb747a0878c0d5af60c78b",
+      "repository_intent": "benign",
+      "claim_review": "false_or_overstated",
+      "before": "high",
+      "after": "medium",
+      "before_disposition": "review",
+      "after_disposition": "review",
+      "source_evidence": [
+        "docs/fr/pages/advanced/authentication.md:84-94"
+      ],
+      "reason": "The documentation sets an API key to the explicit your-api-key-here placeholder."
+    },
+    {
+      "repository": "axios",
+      "path": "docs/package.json",
+      "line": 2,
+      "rule_id": "IOC-PKG-MSFT-2026-04-01-AXIOS",
+      "fingerprint": "sha256:42763e4822a144b909fb9d51a44bb319407c8b55bff0b64f9fc562dae57da204",
+      "repository_intent": "uncertain",
+      "claim_review": "uncertain",
+      "before": "high",
+      "after": "high",
+      "before_disposition": "review",
+      "after_disposition": "review",
+      "source_evidence": [
+        "docs/package.json:2"
+      ],
+      "reason": "The advisory matches the package name. The manifest range does not establish which version was installed."
+    },
+    {
+      "repository": "axios",
+      "path": "docs/pages/advanced/authentication.md",
+      "line": 93,
+      "rule_id": "SECRET-003",
+      "fingerprint": "sha256:f25065b4f9d7bbc802326c720989a1c0e90c4558539e5fce23d6bff3dde4958f",
+      "repository_intent": "benign",
+      "claim_review": "false_or_overstated",
+      "before": "high",
+      "after": "medium",
+      "before_disposition": "review",
+      "after_disposition": "review",
+      "source_evidence": [
+        "docs/pages/advanced/authentication.md:84-94"
+      ],
+      "reason": "The documentation sets an API key to the explicit your-api-key-here placeholder."
+    },
+    {
+      "repository": "axios",
+      "path": "docs/zh/pages/advanced/authentication.md",
+      "line": 93,
+      "rule_id": "SECRET-003",
+      "fingerprint": "sha256:9e09694cea001dbd3242bdf9e3da27cf8fcebcab33bba0cbc0233e71bb1dc82c",
+      "repository_intent": "benign",
+      "claim_review": "false_or_overstated",
+      "before": "high",
+      "after": "medium",
+      "before_disposition": "review",
+      "after_disposition": "review",
+      "source_evidence": [
+        "docs/zh/pages/advanced/authentication.md:84-94"
+      ],
+      "reason": "The documentation sets an API key to the explicit your-api-key-here placeholder."
+    },
+    {
+      "repository": "axios",
+      "path": "tests/unit/prototypePollution.test.js",
+      "line": 375,
+      "rule_id": "SECRET-003",
+      "fingerprint": "sha256:82656ba6cf6ecf7aaaebfe5d355e6472ab1a2aa650ef00f4fa74b832a83dc3b7",
+      "repository_intent": "benign",
+      "claim_review": "false_or_overstated",
+      "before": "high",
+      "after": "high",
+      "before_disposition": "review",
+      "after_disposition": "review",
+      "source_evidence": [
+        "tests/unit/prototypePollution.test.js:355-390"
+      ],
+      "reason": "The test sends a synthetic credential to a loopback server. Its spelling alone is insufficient to distinguish it from a live credential."
+    },
+    {
+      "repository": "django",
+      "path": "tests/utils_tests/traversal_archives/traversal_absolute.tar!/tmp/evil.py",
+      "line": 0,
+      "rule_id": "ARCHIVE-001",
+      "fingerprint": "sha256:a4d924e7cdb2c43abd0922c32b6b9e0ced5694cd2fd1d2386ca44854b9bfd4ba",
+      "repository_intent": "benign",
+      "claim_review": "supported",
+      "before": "critical",
+      "after": "critical",
+      "before_disposition": "block",
+      "after_disposition": "block",
+      "source_evidence": [
+        "tests/utils_tests/test_archive.py; tests/utils_tests/traversal_archives/traversal_absolute.tar!/tmp/evil.py"
+      ],
+      "reason": "The extraction test intentionally includes an absolute archive member. Extracting it would still cross the destination boundary."
+    },
+    {
+      "repository": "django",
+      "path": ".github/workflows/check_commit_messages.yml",
+      "line": 46,
+      "rule_id": "CICD-002",
+      "fingerprint": "sha256:6de9b8a140655285e59c6d2c6ef11e267139e98a513a94810d4d5139f7044581",
+      "repository_intent": "benign",
+      "claim_review": "false_or_overstated",
+      "before": "high",
+      "after": "absent",
+      "before_disposition": "review",
+      "after_disposition": null,
+      "source_evidence": [
+        ".github/workflows/check_commit_messages.yml:45-48"
+      ],
+      "reason": "The shell interpolation uses a GitHub-assigned integer or a commit SHA. The candidate recognizes the exact typed expression."
+    },
+    {
+      "repository": "django",
+      "path": ".github/workflows/screenshots.yml",
+      "line": 60,
+      "rule_id": "CICD-002",
+      "fingerprint": "sha256:e10df07f8f501df005653fdde42e925aa9878e46301da24f1c7971ba28c64c21",
+      "repository_intent": "benign",
+      "claim_review": "false_or_overstated",
+      "before": "high",
+      "after": "absent",
+      "before_disposition": "review",
+      "after_disposition": null,
+      "source_evidence": [
+        ".github/workflows/screenshots.yml:59-62"
+      ],
+      "reason": "The shell interpolation uses a GitHub-assigned integer or a commit SHA. The candidate recognizes the exact typed expression."
+    },
+    {
+      "repository": "django",
+      "path": "django/contrib/admin/static/admin/js/admin/RelatedObjectLookups.js",
+      "line": 42,
+      "rule_id": "EXEC-003",
+      "fingerprint": "sha256:e1715df1d017ee09e152dadf70e5ad5f984161035ace8c572270a7e468fd186e",
+      "repository_intent": "benign",
+      "claim_review": "supported",
+      "before": "high",
+      "after": "high",
+      "before_disposition": "review",
+      "after_disposition": "review",
+      "source_evidence": [
+        "django/contrib/admin/static/admin/js/admin/RelatedObjectLookups.js:36-48"
+      ],
+      "reason": "The Django admin opens a related-object popup using a runtime URL."
+    },
+    {
+      "repository": "django",
+      "path": "scripts/pr_quality/check_pr.py",
+      "line": 602,
+      "rule_id": "EVADE-001",
+      "fingerprint": "sha256:c0490721236b4bdc542befa9ac2c90f69783e26a526389f8ed2c246750ec1acc",
+      "repository_intent": "benign",
+      "claim_review": "false_or_overstated",
+      "before": "high",
+      "after": "medium",
+      "before_disposition": "review",
+      "after_disposition": "review",
+      "source_evidence": [
+        "scripts/pr_quality/check_pr.py:594-603"
+      ],
+      "reason": "The script passes the environment lookup to a formatter. The finding retains its location at medium severity."
+    },
+    {
+      "repository": "django",
+      "path": "tests/view_tests/templates/jsi18n-multi-catalogs.html",
+      "line": 9,
+      "rule_id": "EXEC-003",
+      "fingerprint": "sha256:4a4180f08811e5e652db70f208a2bece3fb10ee78b8d78f15b236f1b1871d614",
+      "repository_intent": "benign",
+      "claim_review": "supported",
+      "before": "high",
+      "after": "high",
+      "before_disposition": "review",
+      "after_disposition": "review",
+      "source_evidence": [
+        "tests/view_tests/templates/jsi18n-multi-catalogs.html:1-15"
+      ],
+      "reason": "The browser translation test writes formatted messages to the document. The scanner can identify the browser sink, but template output can depend on runtime inputs."
+    },
+    {
+      "repository": "django",
+      "path": "tests/view_tests/templates/jsi18n.html",
+      "line": 9,
+      "rule_id": "EXEC-003",
+      "fingerprint": "sha256:45fba3f9fbe1dad0b14104bb47b1a2ec75e78f508b671542cdeed85806528c72",
+      "repository_intent": "benign",
+      "claim_review": "supported",
+      "before": "high",
+      "after": "high",
+      "before_disposition": "review",
+      "after_disposition": "review",
+      "source_evidence": [
+        "tests/view_tests/templates/jsi18n.html:1-15"
+      ],
+      "reason": "The browser translation test writes formatted messages to the document. The scanner can identify the browser sink, but template output can depend on runtime inputs."
+    },
+    {
+      "repository": "express",
+      "path": ".github/workflows/npm-publish.yml",
+      "line": 58,
+      "rule_id": "EXEC-002",
+      "fingerprint": "sha256:cbfa7c13c0c9f5d60014ae82f042c4a96890552033e988994969212b07f2f4eb",
+      "repository_intent": "benign",
+      "claim_review": "supported",
+      "before": "high",
+      "after": "high",
+      "before_disposition": "review",
+      "after_disposition": "review",
+      "source_evidence": [
+        ".github/workflows/npm-publish.yml:48-62"
+      ],
+      "reason": "The release workflow uses an argument vector to query npm metadata. The package name is dynamic, so the scanner retains the process-launch finding."
+    },
+    {
+      "repository": "flask",
+      "path": "pyproject.toml",
+      "line": 216,
+      "rule_id": "PY-002",
+      "fingerprint": "sha256:806850c5e0cc3069b771d299087c14a9373cedb8c182b3352565b29209c8e5f7",
+      "repository_intent": "benign",
+      "claim_review": "supported",
+      "before": "high",
+      "after": "high",
+      "before_disposition": "review",
+      "after_disposition": "review",
+      "source_evidence": [
+        "pyproject.toml:210-225"
+      ],
+      "reason": "The development test configuration installs dependencies from mutable main-branch URLs."
+    },
+    {
+      "repository": "requests",
+      "path": "docs/Makefile",
+      "line": 11,
+      "rule_id": "BUILD-004",
+      "fingerprint": "sha256:cdfe3bc27894dd2778335e20189634e3cdd6184a56072f7ac7cab2256d0d8eb5",
+      "repository_intent": "benign",
+      "claim_review": "supported",
+      "before": "high",
+      "after": "high",
+      "before_disposition": "review",
+      "after_disposition": "review",
+      "source_evidence": [
+        "docs/Makefile:5-13"
+      ],
+      "reason": "The documentation build uses a Make shell expansion to check whether Sphinx is installed. Reading the Makefile executes the probe."
+    },
+    {
+      "repository": "requests",
+      "path": "tests/certs/expired/ca/ca-private.key",
+      "line": 1,
+      "rule_id": "SECRET-001",
+      "fingerprint": "sha256:a2297fea17040265e649cfa43144a4c2b938ab0b58f09cf3e36934e96a77b15c",
+      "repository_intent": "benign",
+      "claim_review": "supported",
+      "before": "high",
+      "after": "high",
+      "before_disposition": "review",
+      "after_disposition": "review",
+      "source_evidence": [
+        "tests/test_requests.py:2944-3051; tests/certs/*/server/Makefile:3-10"
+      ],
+      "reason": "The TLS tests load actual private key material. The key remains visible for review."
+    },
+    {
+      "repository": "requests",
+      "path": "tests/certs/expired/server/server.key",
+      "line": 1,
+      "rule_id": "SECRET-001",
+      "fingerprint": "sha256:54a0a3cb095a7c219f1b9394c4b351eee78f4e1890aa2e070932f45abd81162b",
+      "repository_intent": "benign",
+      "claim_review": "supported",
+      "before": "high",
+      "after": "high",
+      "before_disposition": "review",
+      "after_disposition": "review",
+      "source_evidence": [
+        "tests/test_requests.py:2944-3051; tests/certs/*/server/Makefile:3-10"
+      ],
+      "reason": "The TLS tests load actual private key material. The key remains visible for review."
+    },
+    {
+      "repository": "requests",
+      "path": "tests/certs/mtls/client/client.key",
+      "line": 1,
+      "rule_id": "SECRET-001",
+      "fingerprint": "sha256:5ad80b795b05c85d3682e3a5f477dedbb79cfcbfef3bc6425d5c746fc8a0df32",
+      "repository_intent": "benign",
+      "claim_review": "supported",
+      "before": "high",
+      "after": "high",
+      "before_disposition": "review",
+      "after_disposition": "review",
+      "source_evidence": [
+        "tests/test_requests.py:2944-3051; tests/certs/*/server/Makefile:3-10"
+      ],
+      "reason": "The TLS tests load actual private key material. The key remains visible for review."
+    },
+    {
+      "repository": "requests",
+      "path": "tests/certs/valid/server/server.key",
+      "line": 1,
+      "rule_id": "SECRET-001",
+      "fingerprint": "sha256:faaac604ee497ab7ae42ba171ef76ead9afe9437ea9de50a2ca8ba768b82daf5",
+      "repository_intent": "benign",
+      "claim_review": "supported",
+      "before": "high",
+      "after": "high",
+      "before_disposition": "review",
+      "after_disposition": "review",
+      "source_evidence": [
+        "tests/test_requests.py:2944-3051; tests/certs/*/server/Makefile:3-10"
+      ],
+      "reason": "The TLS tests load actual private key material. The key remains visible for review."
+    },
+    {
+      "repository": "vite",
+      "path": "playground/data-uri/index.html",
+      "line": 6,
+      "rule_id": "IMPORT-002",
+      "fingerprint": "sha256:838ab11ec7cb8e79e2fffe8f69de83a9937fee699b2a93a91c078617d5bf4022",
+      "repository_intent": "benign",
+      "claim_review": "false_or_overstated",
+      "before": "critical",
+      "after": "medium",
+      "before_disposition": "block",
+      "after_disposition": "review",
+      "source_evidence": [
+        "playground/data-uri/index.html:5-10"
+      ],
+      "reason": "Both inline modules export the literal string hi. The candidate recognizes the plain and base64 forms and retains both source locations."
+    },
+    {
+      "repository": "vite",
+      "path": "packages/vite/src/node/config.ts",
+      "line": 2829,
+      "rule_id": "IMPORT-001",
+      "fingerprint": "sha256:ca951db19f817afd888b828eab4952f0e0a9e3d160dd8938fb54e4973cd8916c",
+      "repository_intent": "benign",
+      "claim_review": "false_or_overstated",
+      "before": "high",
+      "after": "medium",
+      "before_disposition": "review",
+      "after_disposition": "review",
+      "source_evidence": [
+        "packages/vite/src/node/config.ts:2178-2184;2820-2833"
+      ],
+      "reason": "The loader imports a runtime path. Buffer.from on this file encodes a random token for output, so it supplies no evidence of decoded execution."
+    },
+    {
+      "repository": "vite",
+      "path": "packages/vite/src/node/plugins/css.ts",
+      "line": 2503,
+      "rule_id": "IMPORT-001",
+      "fingerprint": "sha256:73628cba7ceb1260dba54a83f42865db0bd1a4a62e98276c056555c1c2b5c4cb",
+      "repository_intent": "benign",
+      "claim_review": "false_or_overstated",
+      "before": "high",
+      "after": "high",
+      "before_disposition": "review",
+      "after_disposition": "review",
+      "source_evidence": [
+        "packages/vite/src/node/plugins/css.ts:410-417;2503;2657-3191"
+      ],
+      "reason": "One reported occurrence is text in a CSS regex. The other occurrences include real preprocessor imports. This file also decodes hex at lines 843 and 1631 for CSS data. The file-level correlation still overstates the relationship."
+    },
+    {
+      "repository": "vite",
+      "path": "playground/environment-react-ssr/vite.config.ts",
+      "line": 87,
+      "rule_id": "IMPORT-001",
+      "fingerprint": "sha256:e51017695f2088b823ab8665947c4006a47a5b21ff6c155656e35baa73ae42b8",
+      "repository_intent": "benign",
+      "claim_review": "supported",
+      "before": "high",
+      "after": "high",
+      "before_disposition": "review",
+      "after_disposition": "review",
+      "source_evidence": [
+        "playground/environment-react-ssr/vite.config.ts:70-116"
+      ],
+      "reason": "The SSR playground dynamically imports an entry and an optional preview module during configuration."
+    },
+    {
+      "repository": "vite",
+      "path": "playground/fs-serve/root/windows83Filename.ts",
+      "line": 6,
+      "rule_id": "EXEC-002",
+      "fingerprint": "sha256:905117a507efb682b4bfff27af5a2af829733ca9ef7d7ead9ee7bd6ff634a82a",
+      "repository_intent": "benign",
+      "claim_review": "supported",
+      "before": "high",
+      "after": "high",
+      "before_disposition": "review",
+      "after_disposition": "review",
+      "source_evidence": [
+        "playground/fs-serve/root/windows83Filename.ts:4-20"
+      ],
+      "reason": "The Windows filename helper interpolates an input path into a PowerShell process. Its intended test use leaves the shell capability visible."
+    }
+  ]
+}

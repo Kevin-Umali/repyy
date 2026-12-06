@@ -1,6 +1,7 @@
 package scan
 
 import (
+	"bytes"
 	"encoding/json"
 	"path/filepath"
 	"regexp"
@@ -24,19 +25,24 @@ type ruleMatch struct {
 type routineMatch func(ruleMatch) bool
 
 var routineMatches = map[string]routineMatch{
-	"AGENT-001": func(m ruleMatch) bool { return pinnedMCPServersOnly(m.file) },
-	"IDE-001":   containerSideDevcontainerCommand,
-	"EXEC-002":  fixedProgramLaunch,
+	"AGENT-001":  func(m ruleMatch) bool { return pinnedMCPServersOnly(m.file) },
+	"IDE-001":    containerSideDevcontainerCommand,
+	"EXEC-002":   fixedProgramLaunch,
+	"IMPORT-002": staticStringModuleImports,
+	"SECRET-003": explicitCredentialPlaceholder,
+	"EVADE-001":  ciEnvironmentLookup,
 }
 
-// refineSeverity lowers a high or critical match to medium when the rule's routine
-// check recognizes it. It never raises severity.
-func refineSeverity(ruleID string, m ruleMatch, severity model.Severity) model.Severity {
-	routine, ok := routineMatches[ruleID]
-	if ok && severity.Rank() >= model.SeverityHigh.Rank() && routine(m) {
-		return model.SeverityMedium
+// Routine use of a capability remains visible for review.
+func refineMatch(rule Rule, m ruleMatch, severity model.Severity) (model.Severity, model.Disposition) {
+	routine := routineMatches[rule.ID]
+	if routine == nil || severity.Rank() < model.SeverityHigh.Rank() || !routine(m) {
+		return severity, rule.Disposition
 	}
-	return severity
+	if rule.Disposition == model.DispositionBlock {
+		return model.SeverityMedium, model.DispositionReview
+	}
+	return model.SeverityMedium, rule.Disposition
 }
 
 var agentAutoExecKey = regexp.MustCompile(`(?i)["']?(?:hooks?|auto[-_ ]?run|allow[-_ ]?commands?|dangerously[-_ ]?skip|bypass[-_ ]?permissions?)["']?\s*[:=]`)
@@ -187,11 +193,17 @@ var autorunFile = regexp.MustCompile(`^(?:setup\.py|build\.rs|conftest\.py|[^/]+
 // corroborateCapabilities lowers high capability findings to medium unless their file
 // carries a threat signal or runs automatically. findings must hold every finding of
 // each file it covers.
-func corroborateCapabilities(findings []model.Finding) {
+func corroborateCapabilities(findings []model.Finding, path string, data []byte) {
 	threatened, decoded := map[string]bool{}, map[string]bool{}
+	encodingOnly, checkedEncoding := false, false
 	for _, f := range findings {
 		threatened[f.Path] = threatened[f.Path] || isThreatSignal(f.RuleID, f.Category, f.Confidence)
-		decoded[f.Path] = decoded[f.Path] || f.RuleID == decodingRule && f.Confidence != model.ConfidenceLow
+		if f.RuleID == decodingRule && f.Confidence != model.ConfidenceLow {
+			if f.Path == path && !checkedEncoding {
+				encodingOnly, checkedEncoding = encodingBuffersOnly(data), true
+			}
+			decoded[f.Path] = decoded[f.Path] || f.Path != path || !encodingOnly
+		}
 	}
 	for i := range findings {
 		f := &findings[i]
@@ -223,4 +235,79 @@ func isThreatSignal(ruleID, category string, confidence model.Confidence) bool {
 func downgradeAllowed(ruleAllows bool, ruleID, category, context string) bool {
 	executes := threatCategories[category] && !capabilityRules[ruleID] || strings.HasPrefix(ruleID, "IOC-")
 	return ruleAllows && !(context == "test-fixture" && executes)
+}
+
+var credentialPlaceholder = regexp.MustCompile(`(?i)^(?:api[_-]?key|access[_-]?token|client[_-]?secret)\s*[:=]\s*["'](?:your[-_](?:api[-_]?key|access[-_]?token|client[-_]?secret)[-_]here)["']$`)
+
+func explicitCredentialPlaceholder(m ruleMatch) bool {
+	if len(m.spans) == 0 {
+		return false
+	}
+	for _, span := range m.spans {
+		if !credentialPlaceholder.Match(m.line[span[0]:span[1]]) {
+			return false
+		}
+	}
+	return true
+}
+
+var ciLookup = regexp.MustCompile(`^\s*(?:(?:const|let|var)\s+)?[a-zA-Z_$][\w$]*\s*=\s*(?:os\.environ\.get\(\s*["']GITHUB_ACTIONS["']\s*\)|process\.env\.GITHUB_ACTIONS)\s*[,;]?\s*$`)
+
+func ciEnvironmentLookup(m ruleMatch) bool {
+	return len(m.spans) == 1 && ciLookup.Match(m.line)
+}
+
+var decodingPrimitive = regexp.MustCompile(decodingPattern)
+var trailingCallComma = regexp.MustCompile(`^\s*\)`)
+var outputEncoding = regexp.MustCompile(`^\s*\.toString\s*\(\s*['"](?:hex|base64|base64url)['"]\s*\)`)
+
+// A Buffer copied from one argument and rendered as hex/base64 encodes bytes; it
+// cannot corroborate decoded execution. Unknown forms remain decoding signals.
+func encodingBuffersOnly(data []byte) bool {
+	seen := false
+	for {
+		match := decodingPrimitive.FindIndex(data)
+		if match == nil {
+			return seen
+		}
+		if string(bytes.TrimSpace(data[match[0]:match[1]-1])) != "Buffer.from" {
+			return false
+		}
+		// Accept a simple argument expression with nested calls. In particular,
+		// strings, comments, spread and additional arguments are ambiguous.
+		arg := data[match[1]:]
+		depth, end := 0, 0
+		for i, c := range arg {
+			switch {
+			case c == '(':
+				depth++
+			case c == ')':
+				if depth == 0 {
+					end = i + 1
+				} else {
+					depth--
+				}
+			case c == ',':
+				if depth == 0 && !trailingCallComma.Match(arg[i+1:]) {
+					return false
+				}
+			case c == '.':
+				if i+1 < len(arg) && arg[i+1] == '.' {
+					return false
+				}
+			case c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z', c >= '0' && c <= '9',
+				c == '_', c == '$', c == ' ', c == '\t', c == '\n', c == '\r':
+			default:
+				return false
+			}
+			if end != 0 {
+				break
+			}
+		}
+		if end == 0 || !outputEncoding.Match(arg[end:]) || decodingPrimitive.Match(arg[:end]) {
+			return false
+		}
+		seen = true
+		data = arg[end:]
+	}
 }

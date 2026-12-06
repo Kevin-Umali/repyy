@@ -1,0 +1,590 @@
+{
+  "platform": "macOS-26.5.2-arm64-arm-64bit",
+  "flags": [
+    "--format",
+    "json",
+    "--detail",
+    "all",
+    "--progress",
+    "quiet",
+    "--fail-on",
+    "critical",
+    "--timeout",
+    "60m"
+  ],
+  "runs_per_binary": 7,
+  "sha256": {
+    "baseline": "be66ba72b588771a19c1798d59d1cccd15081b5bf29ab170949a0842879733b7",
+    "candidate": "5864ea09c0b1d729c26e4ddc297a8e6edb469b94a2519e7237a0c0fb852bedf4",
+    "floor": "8639803df7412273e5c44f4711b4322ea528098a82079dc89924845d27590bd3"
+  },
+  "repos": {
+    "express": {
+      "commit": "43fca52d28a422c8be48fd489cbd4f2d6152bab6",
+      "seconds": {
+        "baseline": [
+          0.516049,
+          0.501921,
+          0.498636,
+          0.501543,
+          0.503145,
+          0.497776,
+          0.504944
+        ],
+        "candidate": [
+          0.302496,
+          0.302711,
+          0.305537,
+          0.304556,
+          0.306623,
+          0.309865,
+          0.303043
+        ],
+        "floor": [
+          0.028448,
+          0.028833,
+          0.028979,
+          0.028506,
+          0.028592,
+          0.028907,
+          0.028126
+        ]
+      },
+      "median_seconds": {
+        "baseline": 0.501921,
+        "candidate": 0.304556,
+        "floor": 0.028592
+      },
+      "coverage": {
+        "complete": true,
+        "files_scanned": 217,
+        "bytes_scanned": 726919
+      },
+      "exit_codes": {
+        "baseline": 0,
+        "candidate": 0,
+        "floor": 0
+      },
+      "stable_reports": {
+        "baseline": true,
+        "candidate": true,
+        "floor": true
+      },
+      "verdicts": {
+        "baseline": "REVIEW REQUIRED",
+        "candidate": "REVIEW REQUIRED",
+        "floor": "NO FINDINGS"
+      },
+      "high_or_critical": {
+        "baseline": 1,
+        "candidate": 1
+      },
+      "changed_findings": {
+        "before": 0,
+        "after": 0
+      }
+    },
+    "flask": {
+      "commit": "49943b5a94413a530761350f04e896f76e8d620e",
+      "seconds": {
+        "baseline": [
+          0.846865,
+          0.849439,
+          0.850648,
+          0.852897,
+          0.867664,
+          0.847459,
+          0.839114
+        ],
+        "candidate": [
+          0.453865,
+          0.455651,
+          0.45452,
+          0.448093,
+          0.460142,
+          0.452224,
+          0.459485
+        ],
+        "floor": [
+          0.030384,
+          0.029982,
+          0.029164,
+          0.029552,
+          0.029506,
+          0.029418,
+          0.029517
+        ]
+      },
+      "median_seconds": {
+        "baseline": 0.849439,
+        "candidate": 0.45452,
+        "floor": 0.029517
+      },
+      "coverage": {
+        "complete": true,
+        "files_scanned": 237,
+        "bytes_scanned": 1787630
+      },
+      "exit_codes": {
+        "candidate": 0,
+        "baseline": 0,
+        "floor": 0
+      },
+      "stable_reports": {
+        "baseline": true,
+        "candidate": true,
+        "floor": true
+      },
+      "verdicts": {
+        "candidate": "REVIEW REQUIRED",
+        "baseline": "REVIEW REQUIRED",
+        "floor": "NO FINDINGS"
+      },
+      "high_or_critical": {
+        "candidate": 1,
+        "baseline": 1
+      },
+      "changed_findings": {
+        "before": 0,
+        "after": 0
+      }
+    },
+    "requests": {
+      "commit": "3c7baaa05ab4aa49cc819ce3a819d260de19c157",
+      "seconds": {
+        "baseline": [
+          0.934602,
+          0.939929,
+          0.931496,
+          0.924975,
+          0.934196,
+          0.933381,
+          0.93135
+        ],
+        "candidate": [
+          0.587349,
+          0.582229,
+          0.580052,
+          0.588736,
+          0.582587,
+          0.583767,
+          0.582496
+        ],
+        "floor": [
+          0.02697,
+          0.026757,
+          0.026991,
+          0.026394,
+          0.026819,
+          0.026319,
+          0.026316
+        ]
+      },
+      "median_seconds": {
+        "baseline": 0.933381,
+        "candidate": 0.582587,
+        "floor": 0.026757
+      },
+      "coverage": {
+        "complete": true,
+        "files_scanned": 129,
+        "bytes_scanned": 4451669
+      },
+      "exit_codes": {
+        "baseline": 0,
+        "candidate": 0,
+        "floor": 0
+      },
+      "stable_reports": {
+        "baseline": true,
+        "candidate": true,
+        "floor": true
+      },
+      "verdicts": {
+        "baseline": "REVIEW REQUIRED",
+        "candidate": "REVIEW REQUIRED",
+        "floor": "NO FINDINGS"
+      },
+      "high_or_critical": {
+        "baseline": 5,
+        "candidate": 5
+      },
+      "changed_findings": {
+        "before": 0,
+        "after": 0
+      }
+    },
+    "axios": {
+      "commit": "a35e6f4ee55dcdec8c7b6f15218d636754c06c66",
+      "seconds": {
+        "baseline": [
+          2.624943,
+          2.603836,
+          2.601147,
+          2.582135,
+          2.601052,
+          2.629558,
+          2.595247
+        ],
+        "candidate": [
+          1.321286,
+          1.308725,
+          1.338696,
+          1.315484,
+          1.324305,
+          1.312493,
+          1.323505
+        ],
+        "floor": [
+          0.040953,
+          0.04101,
+          0.040872,
+          0.040459,
+          0.040812,
+          0.041015,
+          0.041003
+        ]
+      },
+      "median_seconds": {
+        "baseline": 2.601147,
+        "candidate": 1.321286,
+        "floor": 0.040953
+      },
+      "coverage": {
+        "complete": false,
+        "files_scanned": 534,
+        "bytes_scanned": 4930454,
+        "skipped": [
+          "lib/adapters/fetch.js (unsupported JavaScript literal expression or dynamic string-table rotation)",
+          "lib/helpers/fromDataURI.js (unsupported JavaScript literal expression or dynamic string-table rotation)",
+          "lib/helpers/resolveConfig.js (unsupported JavaScript literal expression or dynamic string-table rotation)",
+          "tests/unit/adapters/fetch.test.js (JavaScript flow scope limit)",
+          "tests/unit/adapters/http.test.js (unsupported duplicate literal table identifier)",
+          "tests/unit/adapters/http.test.js (JavaScript flow scope limit)",
+          "tests/unit/prototypePollution.test.js (JavaScript flow scope limit)"
+        ]
+      },
+      "exit_codes": {
+        "candidate": 2,
+        "baseline": 2,
+        "floor": 0
+      },
+      "stable_reports": {
+        "baseline": true,
+        "candidate": true,
+        "floor": true
+      },
+      "verdicts": {
+        "candidate": "SCAN INCOMPLETE",
+        "baseline": "SCAN INCOMPLETE",
+        "floor": "NO FINDINGS"
+      },
+      "high_or_critical": {
+        "candidate": 3,
+        "baseline": 7
+      },
+      "changed_findings": {
+        "before": 4,
+        "after": 4
+      }
+    },
+    "ripgrep": {
+      "commit": "3e85c6c148fdce38a99ceeb9d2780dc7b03b4a4f",
+      "seconds": {
+        "baseline": [
+          1.514641,
+          1.506776,
+          1.507205,
+          1.505339,
+          1.501867,
+          1.511962,
+          1.511223
+        ],
+        "candidate": [
+          0.702996,
+          0.707929,
+          0.708053,
+          0.694315,
+          0.704952,
+          0.71905,
+          0.700091
+        ],
+        "floor": [
+          0.030262,
+          0.029856,
+          0.030372,
+          0.030921,
+          0.030119,
+          0.030757,
+          0.030313
+        ]
+      },
+      "median_seconds": {
+        "baseline": 1.507205,
+        "candidate": 0.704952,
+        "floor": 0.030313
+      },
+      "coverage": {
+        "complete": true,
+        "files_scanned": 231,
+        "bytes_scanned": 3360303
+      },
+      "exit_codes": {
+        "baseline": 0,
+        "candidate": 0,
+        "floor": 0
+      },
+      "stable_reports": {
+        "baseline": true,
+        "candidate": true,
+        "floor": true
+      },
+      "verdicts": {
+        "baseline": "REVIEW REQUIRED",
+        "candidate": "REVIEW REQUIRED",
+        "floor": "NO FINDINGS"
+      },
+      "high_or_critical": {
+        "baseline": 0,
+        "candidate": 0
+      },
+      "changed_findings": {
+        "before": 0,
+        "after": 0
+      }
+    },
+    "vite": {
+      "commit": "86bf3067e8fcaea2ad6226bb77adc72fbb2ab95a",
+      "seconds": {
+        "baseline": [
+          5.183388,
+          5.196316,
+          5.162157,
+          5.173758,
+          5.165141,
+          5.172689,
+          5.170007
+        ],
+        "candidate": [
+          2.600977,
+          2.5937,
+          2.603023,
+          2.58001,
+          2.57715,
+          2.586416,
+          2.582618
+        ],
+        "floor": [
+          0.150555,
+          0.150586,
+          0.148203,
+          0.150113,
+          0.149998,
+          0.149805,
+          0.148441
+        ]
+      },
+      "median_seconds": {
+        "baseline": 5.172689,
+        "candidate": 2.586416,
+        "floor": 0.149998
+      },
+      "coverage": {
+        "complete": false,
+        "files_scanned": 3002,
+        "bytes_scanned": 17994553,
+        "skipped": [
+          "docs/_data/acknowledgements.data.ts (unsupported JavaScript literal expression or dynamic string-table rotation)",
+          "packages/plugin-legacy/src/index.ts (unsupported JavaScript literal expression or dynamic string-table rotation)",
+          "packages/vite/src/node/__tests__/fixtures/config/native-compat/json-named-import-bare/node_modules (dependency/cache tree)",
+          "packages/vite/src/node/__tests__/fixtures/config/native-compat/json-named-import-ok/node_modules (dependency/cache tree)",
+          "packages/vite/src/node/__tests__/fixtures/glob-exports/node_modules (dependency/cache tree)",
+          "packages/vite/src/node/__tests__/optimizer/fixtures/lockfile-hash/yarn-patches/node_modules (dependency/cache tree)",
+          "packages/vite/src/node/__tests__/optimizer/fixtures/lockfile-hash/yarn-state/node_modules (dependency/cache tree)",
+          "packages/vite/src/node/__tests__/plugins/fixtures/sass-package-resolution/node_modules (dependency/cache tree)",
+          "packages/vite/src/node/__tests__/plugins/forwardConsole.spec.ts (unsupported JavaScript literal expression or dynamic string-table rotation)",
+          "packages/vite/src/node/__tests__/plugins/importGlob/fixture-a/node_modules (dependency/cache tree)",
+          "packages/vite/src/node/server/__tests__/pluginContainer.spec.ts (unsupported duplicate literal table identifier)",
+          "playground/fs-serve/root/matrixTestResultPlugin.ts (unsupported JavaScript literal expression or dynamic string-table rotation)",
+          "playground/glob-import/root/dir/node_modules (dependency/cache tree)",
+          "playground/nested-deps/test-package-b/node_modules (dependency/cache tree)"
+        ]
+      },
+      "exit_codes": {
+        "candidate": 2,
+        "baseline": 2,
+        "floor": 0
+      },
+      "stable_reports": {
+        "baseline": true,
+        "candidate": true,
+        "floor": true
+      },
+      "verdicts": {
+        "candidate": "SCAN INCOMPLETE",
+        "baseline": "DO NOT RUN",
+        "floor": "NO FINDINGS"
+      },
+      "high_or_critical": {
+        "candidate": 3,
+        "baseline": 5
+      },
+      "changed_findings": {
+        "before": 2,
+        "after": 2
+      }
+    },
+    "fastapi": {
+      "commit": "05e6df7e906c3decba377c37548019973f40bf15",
+      "seconds": {
+        "baseline": [
+          11.195477,
+          11.276419,
+          11.334428,
+          11.336704,
+          11.260236,
+          11.303924,
+          11.3794
+        ],
+        "candidate": [
+          5.878367,
+          5.890872,
+          5.897622,
+          5.912142,
+          5.889864,
+          5.899668,
+          6.361445
+        ],
+        "floor": [
+          0.146258,
+          0.14756,
+          0.146799,
+          0.147938,
+          0.147393,
+          0.148316,
+          0.144981
+        ]
+      },
+      "median_seconds": {
+        "baseline": 11.303924,
+        "candidate": 5.897622,
+        "floor": 0.147393
+      },
+      "coverage": {
+        "complete": false,
+        "files_scanned": 3280,
+        "bytes_scanned": 35847905,
+        "skipped": [
+          "docs/en/docs/img/sponsors/bump-sh-banner.png (undecodable source or configuration)",
+          "docs/en/docs/img/sponsors/bump-sh.png (undecodable source or configuration)",
+          "docs/en/docs/img/sponsors/mongodb-banner.png (undecodable source or configuration)",
+          "docs/en/docs/img/sponsors/mongodb.png (undecodable source or configuration)",
+          "docs/en/docs/img/sponsors/porter-banner.png (undecodable source or configuration)",
+          "docs/en/docs/img/sponsors/porter.png (undecodable source or configuration)"
+        ]
+      },
+      "exit_codes": {
+        "baseline": 2,
+        "candidate": 2,
+        "floor": 0
+      },
+      "stable_reports": {
+        "baseline": true,
+        "candidate": true,
+        "floor": true
+      },
+      "verdicts": {
+        "baseline": "SCAN INCOMPLETE",
+        "candidate": "SCAN INCOMPLETE",
+        "floor": "NO FINDINGS"
+      },
+      "high_or_critical": {
+        "baseline": 0,
+        "candidate": 0
+      },
+      "changed_findings": {
+        "before": 0,
+        "after": 0
+      }
+    },
+    "django": {
+      "commit": "baa7a80973d32beaa90beed500bd91b17f7c3172",
+      "seconds": {
+        "baseline": [
+          14.369867,
+          14.466164,
+          14.486472,
+          14.487499,
+          14.411153,
+          14.425677,
+          15.627869
+        ],
+        "candidate": [
+          6.064777,
+          5.954416,
+          5.990312,
+          6.037947,
+          6.030278,
+          6.268139,
+          6.472051
+        ],
+        "floor": [
+          0.34299,
+          0.34081,
+          0.345588,
+          0.342149,
+          0.340137,
+          0.336371,
+          0.345441
+        ]
+      },
+      "median_seconds": {
+        "baseline": 14.466164,
+        "candidate": 6.037947,
+        "floor": 0.342149
+      },
+      "coverage": {
+        "complete": false,
+        "files_scanned": 7033,
+        "bytes_scanned": 45199570,
+        "skipped": [
+          "django/contrib/admin/static/admin/css/vendor (dependency/cache tree)",
+          "django/contrib/admin/static/admin/js/vendor (dependency/cache tree)",
+          "tests/staticfiles_tests/apps/test/static/test/vendor (dependency/cache tree)",
+          "tests/staticfiles_tests/project/documents/cached/css/fonts/font.svg (hidden markup: malformed SVG)",
+          "tests/staticfiles_tests/project/nonutf8/nonutf8.css (undecodable source or configuration)",
+          "tests/utils_tests/traversal_archives/traversal_absolute.tar!/tmp/evil.py (unsafe archive entry)"
+        ]
+      },
+      "exit_codes": {
+        "candidate": 2,
+        "baseline": 2,
+        "floor": 2
+      },
+      "stable_reports": {
+        "baseline": true,
+        "candidate": true,
+        "floor": true
+      },
+      "verdicts": {
+        "candidate": "DO NOT RUN",
+        "baseline": "DO NOT RUN",
+        "floor": "DO NOT RUN"
+      },
+      "high_or_critical": {
+        "candidate": 4,
+        "baseline": 7
+      },
+      "changed_findings": {
+        "before": 3,
+        "after": 1
+      }
+    }
+  },
+  "intelligence": {
+    "version": "2026-10-27.1",
+    "date": "2026-10-27",
+    "source": "embedded"
+  },
+  "verification_errors": []
+}

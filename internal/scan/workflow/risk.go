@@ -204,7 +204,7 @@ func scanBlockRuns(jobs *yaml.Node, r reporter) {
 				}
 			}
 			script := commands.String()
-			if untrustedEventExpression.MatchString(script) {
+			if hasUntrustedEventExpression(script) {
 				r.report(riskFinding{
 					id: "CICD-002", category: "ci-secret-exposure", line: run.Line,
 					severity: model.SeverityHigh, confidence: model.ConfidenceMedium,
@@ -222,4 +222,15 @@ func scanBlockRuns(jobs *yaml.Node, r reporter) {
 			}
 		}
 	}
+}
+
+var constrainedEventExpression = regexp.MustCompile(`(?i)^\$\{\{\s*github\.event\.(?:pull_request\.(?:number|(?:head|base)\.sha)|issue\.number)\s*\}\}$`)
+
+func hasUntrustedEventExpression(script string) bool {
+	for _, expression := range untrustedEventExpression.FindAllString(script, -1) {
+		if !constrainedEventExpression.MatchString(expression) {
+			return true
+		}
+	}
+	return false
 }

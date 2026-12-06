@@ -55,6 +55,8 @@ type Options struct {
 	IncludeDependencies bool
 	Limits              Limits
 	Progress            func(files int, bytes int64)
+	// CacheDir opts into a private, external cache; every hit requires fresh confined content reads.
+	CacheDir string
 	// Registry enables network lookups of declared dependencies. Nil, the default,
 	// keeps the scan offline.
 	Registry *registry.Client
@@ -120,6 +122,13 @@ func (s *Scanner) Scan(ctx context.Context, root string) (model.Coverage, []mode
 		return coverage, nil
 	}
 	defer confined.Close()
+	cache, err := s.openFileCache(root)
+	if err != nil {
+		coverage.Complete = false
+		coverage.Warnings = append(coverage.Warnings, "cannot use repeat cache: "+err.Error())
+		return coverage, nil
+	}
+	defer func() { cache.finish(ctx, coverage.Complete) }()
 	findings := make([]model.Finding, 0)
 	seen := map[string]int{}
 	locationTotal := 0
@@ -174,7 +183,7 @@ func (s *Scanner) Scan(ctx context.Context, root string) (model.Coverage, []mode
 		findings = append(findings, f)
 	}
 
-	err = s.walk(ctx, root, confined, func(step *walkStep) {
+	err = s.walk(ctx, root, confined, cache, func(step *walkStep) {
 		mergeCoverage(&coverage, step.coverage)
 		for _, finding := range step.findings {
 			add(finding)
@@ -439,6 +448,8 @@ func (s *Scanner) scanContent(path string, data []byte, mode os.FileMode, add fu
 	codeData := codeProjection(path, data)
 	codeLines := splitLines(codeData)
 	folded := foldText(data)
+	var foldedCode *foldedText
+	codeFolded := false
 	for _, rule := range s.opts.Rules {
 		if !rule.Applies(path) || !rule.screen.admitsFile(folded) {
 			continue
@@ -448,6 +459,7 @@ func (s *Scanner) scanContent(path string, data []byte, mode os.FileMode, add fu
 		}
 		matchLines := lines
 		matchData := data
+		matchFolded := folded
 		evidenceData := data
 		originalLines := lines
 		lineScreen := rule.screen
@@ -461,6 +473,7 @@ func (s *Scanner) scanContent(path string, data []byte, mode os.FileMode, add fu
 				continue
 			}
 			matchData = []byte(text)
+			matchFolded = foldText(matchData)
 			evidenceData = matchData
 			matchLines = splitLines(matchData)
 			originalLines = matchLines
@@ -469,6 +482,10 @@ func (s *Scanner) scanContent(path string, data []byte, mode os.FileMode, add fu
 		if rule.MatchScope == "code" {
 			matchLines = codeLines
 			matchData = codeData
+			if !codeFolded {
+				foldedCode, codeFolded = foldText(codeData), true
+			}
+			matchFolded = foldedCode
 		}
 		matched := false
 		for i, line := range matchLines {
@@ -498,17 +515,17 @@ func (s *Scanner) scanContent(path string, data []byte, mode os.FileMode, add fu
 			}
 			downgraded := downgradeAllowed(rule.allowsContextDowngrade(), rule.ID, rule.Category, findingContext) && isContextualContext(findingContext)
 			severity, confidence = contextualize(downgraded, findingContext, severity, confidence)
-			severity = refineSeverity(rule.ID, ruleMatch{path: path, line: originalLine, spans: matches, file: data}, severity)
+			severity, disposition := refineMatch(rule, ruleMatch{path: path, line: originalLine, spans: matches, file: data}, severity)
 			finding := s.finding(rule.ID, rule.Category, severity, confidence, path, i+1, rule.Description, safeEvidence(originalLine), rule.Remediation)
 			finding.Occurrences = len(matches)
 			finding.Context = findingContext
-			finding.Disposition = rule.Disposition
+			finding.Disposition = disposition
 			if downgraded {
 				finding.Disposition = model.DispositionInformational
 			}
 			add(finding)
 		}
-		if !matched {
+		if !matched && !lineScreen.lineOnly && rule.matchesWhole(matchFolded) {
 			for _, loc := range rule.re.FindAllIndex(matchData, -1) {
 				line := 1 + bytes.Count(matchData[:loc[0]], []byte{'\n'})
 				endLine := line + bytes.Count(matchData[loc[0]:loc[1]], []byte{'\n'})
@@ -520,11 +537,11 @@ func (s *Scanner) scanContent(path string, data []byte, mode os.FileMode, add fu
 				downgraded := downgradeAllowed(rule.allowsContextDowngrade(), rule.ID, rule.Category, findingContext) && isContextualContext(findingContext)
 				severity, confidence = contextualize(downgraded, findingContext, severity, confidence)
 				span := evidenceData[loc[0]:loc[1]]
-				severity = refineSeverity(rule.ID, ruleMatch{path: path, line: span, spans: [][]int{{0, len(span)}}, file: data}, severity)
+				severity, disposition := refineMatch(rule, ruleMatch{path: path, line: span, spans: [][]int{{0, len(span)}}, file: data}, severity)
 				evidence := safeEvidence(evidenceData[loc[0]:loc[1]])
 				finding := s.findingRange(rule.ID, rule.Category, severity, confidence, path, line, endLine, rule.Description, evidence, rule.Remediation)
 				finding.Context = findingContext
-				finding.Disposition = rule.Disposition
+				finding.Disposition = disposition
 				if downgraded {
 					finding.Disposition = model.DispositionInformational
 				}
@@ -533,35 +550,34 @@ func (s *Scanner) scanContent(path string, data []byte, mode os.FileMode, add fu
 		}
 	}
 
-	dangerousLines := make([]bool, len(lines))
-	for index, line := range lines {
-		dangerousLines[index] = dangerousContext(line)
-	}
-	for i, line := range lines {
-		if skipGeneratedLineHeuristics(path) || classifyContext(path, line) == "generated" {
-			break
+	if !skipGeneratedLineHeuristics(path) && classifyContext(path, nil) != "generated" {
+		dangerousLines := make([]bool, len(lines))
+		for index, line := range lines {
+			dangerousLines[index] = dangerousContext(line)
 		}
-		if len(line) > 600 {
-			finding := s.finding("OBFS-004", "minified-or-obfuscated", model.SeverityLow, model.ConfidenceLow, path, i+1, "Very long single line", fmt.Sprintf("line length: %d bytes", len(line)), "Review generated or minified content and its provenance.")
-			finding.Context = classifyContext(path, line)
-			add(finding)
-		}
-		lineEntropy := 0.0
-		if len(line) >= 80 {
-			lineEntropy = entropy(line)
-		}
-		if lineEntropy >= 4.8 {
-			if !nearbyDangerousLine(dangerousLines, i, 3) {
-				continue
+		for i, line := range lines {
+			if len(line) > 600 {
+				if classifyContext(path, line) == "generated" {
+					break
+				}
+				finding := s.finding("OBFS-004", "minified-or-obfuscated", model.SeverityLow, model.ConfidenceLow, path, i+1, "Very long single line", fmt.Sprintf("line length: %d bytes", len(line)), "Review generated or minified content and its provenance.")
+				finding.Context = classifyContext(path, line)
+				add(finding)
 			}
-			severity, confidence := model.SeverityMedium, model.ConfidenceMedium
-			findingContext := classifyContext(path, line)
-			if findingContext != "executable" {
-				confidence = model.ConfidenceLow
+			lineEntropy := 0.0
+			if len(line) >= 80 && nearbyDangerousLine(dangerousLines, i, 3) {
+				lineEntropy = entropy(line)
 			}
-			finding := s.finding("OBFS-005", "high-entropy-code", severity, confidence, path, i+1, "High-entropy content beside an execution primitive", fmt.Sprintf("entropy: %.2f; length: %d", lineEntropy, len(line)), "Decode and inspect the content in an isolated analysis environment.")
-			finding.Context = findingContext
-			add(finding)
+			if lineEntropy >= 4.8 {
+				severity, confidence := model.SeverityMedium, model.ConfidenceMedium
+				findingContext := classifyContext(path, line)
+				if findingContext != "executable" {
+					confidence = model.ConfidenceLow
+				}
+				finding := s.finding("OBFS-005", "high-entropy-code", severity, confidence, path, i+1, "High-entropy content beside an execution primitive", fmt.Sprintf("entropy: %.2f; length: %d", lineEntropy, len(line)), "Decode and inspect the content in an isolated analysis environment.")
+				finding.Context = findingContext
+				add(finding)
+			}
 		}
 	}
 	s.scanStructured(path, data, mode, add)
@@ -729,11 +745,12 @@ func scanRelevantText(path string, data []byte, mode os.FileMode) bool {
 	if supplychain.IsJVMWrapper(path) {
 		return true
 	}
-	if strings.HasSuffix("/"+strings.ToLower(filepath.ToSlash(path)), "/.bundle/config") {
+	normalized := "/" + strings.ToLower(filepath.ToSlash(path))
+	if strings.HasSuffix(normalized, "/.bundle/config") || strings.HasSuffix(normalized, "/.cargo/config") {
 		return true
 	}
 	switch base {
-	case "dockerfile", "makefile", "gemfile", ".npmrc", ".yarnrc", ".yarnrc.yml", "package-lock.json", "yarn.lock", "pnpm-lock.yaml", "cargo.lock", "go.sum", "go.work", "pipfile.lock", "poetry.lock", "requirements.txt", "nuget.config":
+	case "dockerfile", "makefile", "gemfile", ".npmrc", ".yarnrc", ".yarnrc.yml", "package-lock.json", "yarn.lock", "pnpm-lock.yaml", "cargo.lock", "go.sum", "go.work", "pipfile", "pipfile.lock", "poetry.lock", "requirements.txt", "nuget.config":
 		return true
 	}
 	switch strings.ToLower(filepath.Ext(base)) {

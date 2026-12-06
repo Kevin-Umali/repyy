@@ -13,6 +13,7 @@ func (d Detector) ScanFile(path string, data []byte, add func(model.Finding)) {
 	if strings.EqualFold(filepath.Base(innerPath(path)), "package.json") {
 		d.scanPackageJSON(path, data, add)
 	}
+	d.scanSecurityConfig(path, data, add)
 	d.scanPackageSourceRisks(path, data, add)
 	d.scanRustSupplyChain(path, data, add)
 	d.scanJVMWrapper(path, data, add)

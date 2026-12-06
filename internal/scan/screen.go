@@ -2,8 +2,10 @@ package scan
 
 import (
 	"bytes"
+	"regexp"
 	"regexp/syntax"
 	"strings"
+	"sync"
 )
 
 // screen holds what a rule's pattern guarantees about any text it matches, so a file
@@ -15,6 +17,8 @@ type screen struct {
 	literals [][]byte
 	minWidth int
 	nonASCII bool
+	lineOnly bool
+	run      *asciiRun
 }
 
 // minScreenLiteral keeps a one-letter literal from admitting nearly every line while
@@ -26,8 +30,9 @@ func newScreen(pattern string) screen {
 	if err != nil {
 		return screen{}
 	}
+	run := requiredASCIIRun(parsed)
 	parsed = parsed.Simplify()
-	return screen{literals: requiredLiterals(parsed), minWidth: minWidth(parsed), nonASCII: onlyNonASCII(parsed)}
+	return screen{literals: requiredLiterals(parsed), minWidth: minWidth(parsed), nonASCII: onlyNonASCII(parsed), lineOnly: minWidth(parsed) > 0 && !canConsumeLineBreak(parsed), run: run}
 }
 
 func requiredLiterals(re *syntax.Regexp) [][]byte {
@@ -61,10 +66,69 @@ func (sc screen) admitsLine(folded *foldedText, i int, line []byte) bool {
 	if len(line) < sc.minWidth {
 		return false
 	}
+	if sc.run != nil && !sc.run.admits(line) {
+		return false
+	}
 	if sc.nonASCII && !hasNonASCII(line) {
 		return false
 	}
 	return folded == nil || sc.literals == nil || containsAny(folded.lines[i], sc.literals)
+}
+
+// A long repeated ASCII class requires an uninterrupted run, not just a long line.
+type asciiRun struct {
+	allowed [256]bool
+	min     int
+}
+
+func (run *asciiRun) admits(data []byte) bool {
+	n := 0
+	for _, b := range data {
+		if run.allowed[b] {
+			n++
+			if n >= run.min {
+				return true
+			}
+		} else {
+			n = 0
+		}
+	}
+	return false
+}
+
+func requiredASCIIRun(re *syntax.Regexp) *asciiRun {
+	switch re.Op {
+	case syntax.OpCapture, syntax.OpPlus:
+		return requiredASCIIRun(re.Sub[0])
+	case syntax.OpRepeat:
+		if re.Min < 1 {
+			return nil
+		}
+		sub := re.Sub[0]
+		if re.Min >= 8 && sub.Op == syntax.OpCharClass {
+			run := &asciiRun{min: re.Min}
+			for i := 0; i < len(sub.Rune); i += 2 {
+				if sub.Rune[i+1] >= 128 {
+					return nil
+				}
+				for r := sub.Rune[i]; r <= sub.Rune[i+1]; r++ {
+					run.allowed[r] = true
+				}
+			}
+			return run
+		}
+		return requiredASCIIRun(sub)
+	case syntax.OpConcat:
+		var best *asciiRun
+		for _, sub := range re.Sub {
+			if run := requiredASCIIRun(sub); run != nil && (best == nil || run.min > best.min) {
+				best = run
+			}
+		}
+		return best
+	default:
+		return nil
+	}
 }
 
 // foldedText is an ASCII-lowercased copy of a file whose lines align byte for byte
@@ -212,6 +276,33 @@ func minWidth(re *syntax.Regexp) int {
 	}
 }
 
+// A nonempty match that consumes no line delimiter is also found in splitLines.
+func canConsumeLineBreak(re *syntax.Regexp) bool {
+	switch re.Op {
+	case syntax.OpLiteral:
+		for _, r := range re.Rune {
+			if r == '\n' || r == '\r' {
+				return true
+			}
+		}
+	case syntax.OpCharClass:
+		for i := 0; i < len(re.Rune); i += 2 {
+			if re.Rune[i] <= '\n' && re.Rune[i+1] >= '\n' || re.Rune[i] <= '\r' && re.Rune[i+1] >= '\r' {
+				return true
+			}
+		}
+	case syntax.OpAnyChar, syntax.OpAnyCharNotNL:
+		return true // The latter still consumes a stripped carriage return.
+	default:
+		for _, sub := range re.Sub {
+			if canConsumeLineBreak(sub) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func onlyNonASCII(re *syntax.Regexp) bool {
 	switch re.Op {
 	case syntax.OpLiteral:
@@ -330,4 +421,155 @@ func shortest(set []string) int {
 		}
 	}
 	return n
+}
+
+type ruleBranch struct {
+	foldedRE func() *regexp.Regexp
+	screen   screen
+	requires [][][]byte
+}
+
+// Branch checks only reject impossible whole-file matches; the original regexp
+// still chooses every reported span, preserving alternative and greedy priority.
+func newRuleBranches(pattern string) []ruleBranch {
+	parsed, err := syntax.Parse(pattern, syntax.Perl)
+	if err != nil {
+		return nil
+	}
+	for parsed.Op == syntax.OpCapture {
+		parsed = parsed.Sub[0]
+	}
+	if parsed.Op != syntax.OpAlternate {
+		return nil
+	}
+	branches := make([]ruleBranch, 0, len(parsed.Sub))
+	for _, sub := range parsed.Sub {
+		// Most alternatives have no literal anywhere in a small repository.
+		// Compile the folded matcher on the first file that passes this screen.
+		branch := ruleBranch{screen: screen{literals: requiredLiterals(sub)}}
+		branch.requires = requiredLiteralGroups(sub, branch.screen.literals)
+		branch.foldedRE = sync.OnceValue(func() *regexp.Regexp {
+			foldRegexp(sub)
+			re, _ := regexp.Compile(sub.String())
+			return re
+		})
+		branches = append(branches, branch)
+	}
+	return branches
+}
+
+// Each group is a separate requirement: every match contains one literal from
+// every group. Keep only requirements not already implied by the main screen.
+func requiredLiteralGroups(re *syntax.Regexp, primary [][]byte) [][][]byte {
+	var groups [][][]byte
+	var visit func(*syntax.Regexp)
+	visit = func(re *syntax.Regexp) {
+		if literals := requiredLiterals(re); literals != nil && !literalGroupImplies(primary, literals) {
+			for _, group := range groups {
+				if literalGroupImplies(group, literals) {
+					return
+				}
+			}
+			groups = append(groups, literals)
+		}
+		switch re.Op {
+		case syntax.OpCapture, syntax.OpPlus, syntax.OpConcat:
+			for _, sub := range re.Sub {
+				visit(sub)
+			}
+		case syntax.OpRepeat:
+			if re.Min > 0 {
+				visit(re.Sub[0])
+			}
+		}
+	}
+	visit(re)
+	return groups
+}
+
+func literalGroupImplies(left, right [][]byte) bool {
+	if len(left) == 0 {
+		return false
+	}
+	for _, literal := range left {
+		if !containsAny(literal, right) {
+			return false
+		}
+	}
+	return true
+}
+
+func (branch ruleBranch) admitsFile(folded *foldedText) bool {
+	if !branch.screen.admitsFile(folded) {
+		return false
+	}
+	if folded != nil {
+		for _, group := range branch.requires {
+			if !containsAny(folded.data, group) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// foldRegexp broadens a pattern to admit its matches after ASCII folding. It is
+// only a rejection filter; reported matches always come from the original regexp.
+func foldRegexp(re *syntax.Regexp) {
+	switch re.Op {
+	case syntax.OpLiteral:
+		ascii := true
+		for i, r := range re.Rune {
+			if 'A' <= r && r <= 'Z' {
+				re.Rune[i] += 'a' - 'A'
+			}
+			if r >= 0x80 {
+				ascii = false
+			}
+		}
+		if ascii {
+			re.Flags &^= syntax.FoldCase
+		}
+	case syntax.OpCharClass:
+		var included [128]bool
+		for i := 0; i < len(re.Rune); i += 2 {
+			for r := re.Rune[i]; r <= re.Rune[i+1] && r < 128; r++ {
+				included[r] = true
+			}
+		}
+		for r := 'A'; r <= 'Z'; r++ {
+			if included[r] {
+				included[r+'a'-'A'] = true
+			}
+		}
+		var ranges []rune
+		appendRange := func(lo, hi rune) {
+			if len(ranges) > 0 && ranges[len(ranges)-1]+1 >= lo {
+				ranges[len(ranges)-1] = hi
+			} else {
+				ranges = append(ranges, lo, hi)
+			}
+		}
+		for r := rune(0); r < 128; r++ {
+			if !included[r] {
+				continue
+			}
+			start := r
+			for r+1 < 128 && included[r+1] {
+				r++
+			}
+			appendRange(start, r)
+		}
+		for i := 0; i < len(re.Rune); i += 2 {
+			if re.Rune[i+1] >= 128 {
+				appendRange(max(re.Rune[i], 128), re.Rune[i+1])
+			}
+		}
+		re.Rune = ranges
+		re.Flags &^= syntax.FoldCase
+	default:
+		for _, sub := range re.Sub {
+			foldRegexp(sub)
+		}
+	}
 }

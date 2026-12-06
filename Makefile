@@ -3,7 +3,7 @@ BINARY := bin/repyy
 VERSION ?= 0.8.0
 # x-release-please-end
 
-.PHONY: build test check bench security intel install clean site-dev site-check site-build site-preview site-format
+.PHONY: build test check bench bench-noise security intel install clean site-dev site-check site-build site-preview site-format
 
 build:
 	go build -trimpath -ldflags "-s -w -X main.version=$(VERSION)" -o $(BINARY) ./cmd/repyy
@@ -16,9 +16,11 @@ check:
 	go vet ./...
 	go test -race -shuffle=on ./...
 
-# Fixture recall, benign controls, and high findings on pinned clean repositories.
 bench: build
-	python3 scripts/hard_benchmark/run.py --binary $(BINARY) --work .bench fixtures noise --check --min-detected 58
+	python3 scripts/hard_benchmark/run.py --binary $(BINARY) --work .bench fixtures config --check
+
+bench-noise: build
+	python3 scripts/hard_benchmark/run.py --binary $(BINARY) --work .bench --output .bench/noise/results.json noise --check
 
 security:
 	go run golang.org/x/vuln/cmd/govulncheck@v1.7.0 ./...

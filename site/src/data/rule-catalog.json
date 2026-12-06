@@ -1,6 +1,6 @@
 {
   "schema_version": "1",
-  "rules_version": "2026.11.26",
+  "rules_version": "2026.12.04",
   "rules": [
     {
       "id": "AGENT-001",
@@ -1588,6 +1588,20 @@
       "allow_context_downgrade": true
     },
     {
+      "id": "PHP-004",
+      "category": "package-verification",
+      "severity": "high",
+      "confidence": "high",
+      "disposition": "review",
+      "description": "Composer weakens transport verification",
+      "rationale": "This rule identifies package verification behavior that can affect repository trust or execution safety.",
+      "legitimate_use": "The behavior may be legitimate when its inputs, destination, and execution context are understood.",
+      "remediation": "Enable certificate and package integrity verification before fetching dependencies.",
+      "match_scope": "structured",
+      "applicable_paths": ["composer.json"],
+      "allow_context_downgrade": true
+    },
+    {
       "id": "PKG-001",
       "category": "package-lifecycle",
       "severity": "medium",
@@ -1742,6 +1756,20 @@
       "allow_context_downgrade": true
     },
     {
+      "id": "PKG-012",
+      "category": "package-verification",
+      "severity": "high",
+      "confidence": "high",
+      "disposition": "review",
+      "description": "npm disables certificate verification",
+      "rationale": "This rule identifies package verification behavior that can affect repository trust or execution safety.",
+      "legitimate_use": "The behavior may be legitimate when its inputs, destination, and execution context are understood.",
+      "remediation": "Enable certificate and package integrity verification before fetching dependencies.",
+      "match_scope": "structured",
+      "applicable_paths": [".npmrc"],
+      "allow_context_downgrade": true
+    },
+    {
       "id": "PROTO-001",
       "category": "prototype-pollution",
       "severity": "high",
@@ -1823,6 +1851,20 @@
       "remediation": "Review the module before placing it on Python's search path, where it can be imported at startup. Legitimate environment customization also uses these modules.",
       "match_scope": "raw",
       "applicable_paths": ["sitecustomize.py", "usercustomize.py"],
+      "allow_context_downgrade": true
+    },
+    {
+      "id": "PY-006",
+      "category": "package-verification",
+      "severity": "high",
+      "confidence": "high",
+      "disposition": "review",
+      "description": "Python package configuration bypasses certificate verification",
+      "rationale": "This rule identifies package verification behavior that can affect repository trust or execution safety.",
+      "legitimate_use": "The behavior may be legitimate when its inputs, destination, and execution context are understood.",
+      "remediation": "Enable certificate and package integrity verification before fetching dependencies.",
+      "match_scope": "structured",
+      "applicable_paths": ["pip.conf", "pip.ini", "Pipfile", "uv.toml", "pyproject.toml"],
       "allow_context_downgrade": true
     },
     {
@@ -1910,6 +1952,20 @@
       "allow_context_downgrade": true
     },
     {
+      "id": "RUBY-003",
+      "category": "package-verification",
+      "severity": "high",
+      "confidence": "high",
+      "disposition": "review",
+      "description": "Bundler disables certificate verification",
+      "rationale": "This rule identifies package verification behavior that can affect repository trust or execution safety.",
+      "legitimate_use": "The behavior may be legitimate when its inputs, destination, and execution context are understood.",
+      "remediation": "Enable certificate and package integrity verification before fetching dependencies.",
+      "match_scope": "structured",
+      "applicable_paths": [".bundle/config"],
+      "allow_context_downgrade": true
+    },
+    {
       "id": "RUST-001",
       "category": "rust-build-script",
       "severity": "medium",
@@ -1977,6 +2033,20 @@
       "remediation": "Verify the dependency source and pin remote revisions.",
       "match_scope": "structured",
       "applicable_paths": ["**"],
+      "allow_context_downgrade": true
+    },
+    {
+      "id": "RUST-006",
+      "category": "package-verification",
+      "severity": "high",
+      "confidence": "high",
+      "disposition": "review",
+      "description": "Cargo disables certificate revocation checks on Windows",
+      "rationale": "This rule identifies package verification behavior that can affect repository trust or execution safety.",
+      "legitimate_use": "The behavior may be legitimate when its inputs, destination, and execution context are understood.",
+      "remediation": "Enable certificate and package integrity verification before fetching dependencies.",
+      "match_scope": "structured",
+      "applicable_paths": [".cargo/config", ".cargo/config.toml"],
       "allow_context_downgrade": true
     },
     {
@@ -2159,6 +2229,34 @@
       "remediation": "Inspect the plugin source before running yarn commands.",
       "match_scope": "structured",
       "applicable_paths": ["**"],
+      "allow_context_downgrade": true
+    },
+    {
+      "id": "YARN-003",
+      "category": "package-verification",
+      "severity": "high",
+      "confidence": "high",
+      "disposition": "review",
+      "description": "Yarn disables certificate verification",
+      "rationale": "This rule identifies package verification behavior that can affect repository trust or execution safety.",
+      "legitimate_use": "The behavior may be legitimate when its inputs, destination, and execution context are understood.",
+      "remediation": "Enable certificate and package integrity verification before fetching dependencies.",
+      "match_scope": "structured",
+      "applicable_paths": [".yarnrc.yml"],
+      "allow_context_downgrade": true
+    },
+    {
+      "id": "YARN-004",
+      "category": "package-verification",
+      "severity": "high",
+      "confidence": "high",
+      "disposition": "review",
+      "description": "Yarn ignores package checksum mismatches",
+      "rationale": "This rule identifies package verification behavior that can affect repository trust or execution safety.",
+      "legitimate_use": "The behavior may be legitimate when its inputs, destination, and execution context are understood.",
+      "remediation": "Enable certificate and package integrity verification before fetching dependencies.",
+      "match_scope": "structured",
+      "applicable_paths": [".yarnrc.yml"],
       "allow_context_downgrade": true
     }
   ]

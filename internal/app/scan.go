@@ -103,6 +103,25 @@ func scanErrorCode(err error) int {
 
 func executeScan(ctx context.Context, opts scanArgs, version string, progress *scanProgress, onComplete func()) (model.Report, string, error) {
 	var err error
+	if opts.cacheDir != "" {
+		for _, target := range opts.targets {
+			// Match source.Prepare's local-directory precedence. Missing local
+			// targets also need protection from being created as cache ancestors.
+			info, err := os.Stat(target)
+			if err == nil && !info.IsDir() || err != nil && !os.IsNotExist(err) {
+				continue
+			}
+			if err != nil {
+				u, parseErr := url.Parse(target)
+				if strings.HasPrefix(target, "git@") || filepath.VolumeName(target) == "" && (parseErr == nil && u.Scheme != "" || strings.Contains(target, "://")) {
+					continue
+				}
+			}
+			if _, err := scan.ResolveCacheDirectory(target, opts.cacheDir); err != nil {
+				return model.Report{}, "", commandError{3, fmt.Errorf("--cache-dir: %w", err)}
+			}
+		}
+	}
 	if opts.sandbox == "docker" {
 		for _, target := range opts.targets {
 			if strings.HasPrefix(target, "git@") || strings.HasPrefix(target, "ssh://") {
@@ -283,7 +302,7 @@ func scanOne(parent context.Context, target string, opts scanArgs, rules []scan.
 	if prepared.Remote && prepared.RepositoryURL != "" && prepared.Revision != "" {
 		result.Source = &model.SourceInfo{RepositoryURL: prepared.RepositoryURL, Revision: prepared.Revision}
 	}
-	scanOptions := scan.Options{Profile: opts.profile, Rules: rules, Intelligence: opts.intelligence, IncludeDependencies: opts.includeDeps, Limits: opts.limits, Progress: progress}
+	scanOptions := scan.Options{CacheDir: opts.cacheDir, Profile: opts.profile, Rules: rules, Intelligence: opts.intelligence, IncludeDependencies: opts.includeDeps, Limits: opts.limits, Progress: progress}
 	if opts.registryCheck {
 		scanOptions.Registry = registry.New()
 	}

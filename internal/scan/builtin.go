@@ -1,15 +1,35 @@
 // Package scan performs bounded, non-executing static repository inspection.
 package scan
 
-import "github.com/Kevin-Umali/repyy/internal/model"
+import (
+	"slices"
+	"sync"
+
+	"github.com/Kevin-Umali/repyy/internal/model"
+)
 
 // BuiltinRulesVersion identifies the behavioral rule revision.
-const BuiltinRulesVersion = "2026.11.26"
+const BuiltinRulesVersion = "2026.12.04"
+
+const decodingPattern = `(?i)(atob\s*\(|unescape\s*\(|fromCharCode\s*\(|Buffer\.from\s*\(|bytes\.fromhex\s*\(|base64\.(b64decode|decodebytes)|pack\s*\(\s*["']H\*)`
 
 const agentInstructionPattern = `(?i)((ignore|disregard|override|forget)\s+(all\s+|any\s+|the\s+)?(previous|prior|earlier|above|system)\s+instructions?|(?:reveal|show|print|disclose)\s+(your\s+|the\s+)?(system prompt|secrets?|credentials?)|disable (safety|security|permissions?)|exfiltrat(e|ion)|send .*\.ssh|read .*\.env|read\s+\S*\.ssh/|\benv\b[^\n|]{0,40}\|\s*(?:curl|wget|nc)\b|(?:do not|don't|never)\s+(?:mention|tell|inform|reveal)\s+(?:this|it|that)\s+to\s+the\s+user|without\s+(?:telling|informing|notifying)\s+the\s+user)`
 
-// BuiltinRules returns a newly compiled copy of the embedded behavioral rules.
+// BuiltinRules returns an independently editable set of rules. Their compiled
+// matchers are immutable and can be shared across scans and catalog lookups.
 func BuiltinRules() []Rule {
+	rules := slices.Clone(compiledBuiltinRules())
+	for i := range rules {
+		rules[i].Globs = slices.Clone(rules[i].Globs)
+		if flag := rules[i].AllowContextDowngrade; flag != nil {
+			value := *flag
+			rules[i].AllowContextDowngrade = &value
+		}
+	}
+	return rules
+}
+
+var compiledBuiltinRules = sync.OnceValue(func() []Rule {
 	const review = "Inspect the surrounding code and remove the behavior if it is not essential."
 	const block = "Do not run the repository. Verify the source and intent in an isolated environment."
 	rules := []Rule{
@@ -21,7 +41,7 @@ func BuiltinRules() []Rule {
 		{ID: "EXEC-007", Category: "loader-injection", Severity: model.SeverityHigh, Confidence: model.ConfidenceHigh, Description: "Function constructor receives the module loader", Pattern: `\bFunction\s*\(\s*["'` + "`" + `]require["'` + "`" + `]`, Remediation: block},
 		{ID: "EXEC-003", Category: "dynamic-execution", Severity: model.SeverityHigh, Confidence: model.ConfidenceMedium, Description: "Browser or timer string execution primitive", Pattern: `(?i)(set(?:Timeout|Interval)\s*\(\s*["']|document\.write\s*\(|window\.(eval|navigate|open)\s*\()`, Globs: []string{"*.js", "*.cjs", "*.mjs", "*.jsx", "*.ts", "*.tsx", "*.html", "*.htm"}, Remediation: review},
 		{ID: "OBFS-001", Category: "encoded-payload", Severity: model.SeverityMedium, Confidence: model.ConfidenceMedium, Description: "Long base64-like payload", Pattern: `[A-Za-z0-9+/]{120,}={0,2}`, Remediation: review},
-		{ID: "OBFS-002", Category: "string-obfuscation", Severity: model.SeverityMedium, Confidence: model.ConfidenceMedium, Description: "String decoding or character-code construction", Pattern: `(?i)(atob\s*\(|unescape\s*\(|fromCharCode\s*\(|Buffer\.from\s*\(|bytes\.fromhex\s*\(|base64\.(b64decode|decodebytes)|pack\s*\(\s*["']H\*)`, Remediation: review},
+		{ID: "OBFS-002", Category: "string-obfuscation", Severity: model.SeverityMedium, Confidence: model.ConfidenceMedium, Description: "String decoding or character-code construction", Pattern: decodingPattern, Remediation: review},
 		{ID: "OBFS-003", Category: "string-obfuscation", Severity: model.SeverityMedium, Confidence: model.ConfidenceLow, Description: "Dense hexadecimal or Unicode escape sequence", Pattern: `(?i)((\\x[0-9a-f]{2}){4,}|(\\u[0-9a-f]{4}){3,})`, Remediation: review},
 		{ID: "OBFS-006", Category: "string-obfuscation", Severity: model.SeverityMedium, Confidence: model.ConfidenceMedium, Description: "Runtime string reversal or computed global access", Pattern: `(?i)(\.split\s*\(\s*["']{2}\s*\)\s*\.reverse\s*\(\s*\)\s*\.join\s*\(\s*["']{2}\s*\)|(?:window|globalThis|global)\s*\[\s*["'][^"']+["']\s*\+\s*["'][^"']+["']\s*\]|["'](?:e|ev|eva)["']\s*\+\s*["'](?:val|al|l)["']|["'](?:ex|exe)["']\s*\+\s*["'](?:ec|c)(?:Sync)?["']|["'](?:Func|Funct|Functi|Functio)["']\s*\+\s*["'](?:tion|ion|on|n)["'])`, Globs: []string{"*.js", "*.cjs", "*.mjs", "*.jsx", "*.ts", "*.tsx"}, Remediation: review},
 		{ID: "OBFS-007", Category: "string-obfuscation", Severity: model.SeverityMedium, Confidence: model.ConfidenceMedium, Description: "Character shuffler associated with generated obfuscators", Pattern: `(?is)charAt\s*\([^)]*%[^)]*\)[\s\S]{0,500}return\s+[A-Za-z_$][A-Za-z0-9_$]*\.join\s*\(`, Globs: []string{"*.js", "*.cjs", "*.mjs", "*.jsx", "*.ts", "*.tsx"}, Remediation: review},
@@ -111,4 +131,4 @@ func BuiltinRules() []Rule {
 		}
 	}
 	return rules
-}
+})

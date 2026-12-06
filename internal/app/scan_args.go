@@ -15,7 +15,7 @@ import (
 
 type scanArgs struct {
 	formatSet, outputSet, fileSet                                bool
-	format, output, file, config, history, failOn                string
+	cacheDir, format, output, file, config, history, failOn      string
 	detail, progress, color, minSeverity, minConfidence, groupBy string
 	jobs                                                         int
 	includeDeps, keep, registryCheck                             bool
@@ -37,6 +37,7 @@ func parseScanArgs(args []string) (scanArgs, error) {
 	fs.StringVar(&o.output, "output", "", "")
 	fs.IntVar(&o.jobs, "jobs", o.jobs, "")
 	fs.StringVar(&o.config, "config", "", "")
+	fs.StringVar(&o.cacheDir, "cache-dir", "", "")
 	fs.BoolVar(&o.includeDeps, "include-dependencies", false, "")
 	fs.StringVar(&o.history, "history", o.history, "")
 	fs.BoolVar(&o.keep, "keep-workdir", false, "")
@@ -87,6 +88,9 @@ func parseScanArgs(args []string) (scanArgs, error) {
 		return o, errors.New("--sandbox must be host or docker")
 	}
 	if o.sandbox == "docker" {
+		if o.cacheDir != "" {
+			return o, errors.New("--cache-dir is supported only with --sandbox=host")
+		}
 		if o.keep {
 			return o, errors.New("--keep-workdir is not supported with --sandbox=docker")
 		}
