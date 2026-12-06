@@ -172,6 +172,12 @@ Squash feature and fix PRs with conventional titles (`feat:`, `fix:`, or
 The action only proposes PRs; the existing Release workflow creates tags and
 publishes signed, attested, verified artifacts and package manifests.
 
+On that release PR, CI checks the version bump in all three version files, validates the
+new changelog section, and builds and checks the Astro site. Release Please owns the
+changelog's Markdown formatting. Changing scanner code or any extra file fails the release
+metadata check. Ordinary PRs keep their path-based checks, and pushes to main run the full
+CI suite before tagging.
+
 Before enabling the workflow, configure `REPYY_RELEASE_PR_TOKEN` as a dedicated
 fine-grained token limited to this repository, with Contents and Pull requests
 read/write access (and metadata read). A credential whose identity can open PRs
