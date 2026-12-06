@@ -11,7 +11,7 @@ func TestLiteralDecoderIgnoresUnrelatedTableOperations(t *testing.T) {
 	t.Parallel()
 	for _, prefix := range []string{"", "const empty = []; const spread = [...items];\n"} {
 		source := prefix + strings.Repeat("a=b;\n", jsDecodeMaxValues+1) + `const marker = '\x2essh\x2fid_rsa';`
-		values, limited := decodeJS("source.js", []byte(source))
+		values, limited := decodeJSWithBudget("source.js", []byte(source), time.Minute)
 		if limited != "" || len(values) != 1 || values[0].value != ".ssh/id_rsa" {
 			t.Fatalf("unrelated assignments limited literal recovery: %q %+v", limited, values)
 		}
@@ -27,17 +27,22 @@ func TestLiteralDecoderPreservesExpressionAndTableGuards(t *testing.T) {
 		{"byte array whitespace", "new\tUint8Array \n ([46,115,115,104,47,105,100,95,114,115,97])", ".ssh/id_rsa", ""},
 		{"unsupported character expression", "String.fromCharCode(dynamic())", "", "unsupported JavaScript literal expression"},
 		{"rotation without literal table", "items['push'](items['shift']())", "", "dynamic string-table rotation"},
+		{"alias at limit with literal table", "const pieces = ['a'];\n" + strings.Repeat("a=b;\n", jsDecodeMaxValues), "", ""},
 		{"alias limit with literal table", "const pieces = ['a'];\n" + strings.Repeat("a=b;\n", jsDecodeMaxValues+1), "", "decoder alias limit"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			values, limited := decodeJS("source.js", []byte(tc.source))
+			values, limited := decodeJSWithBudget("source.js", []byte(tc.source), time.Minute)
 			if tc.reason != "" {
 				if !strings.Contains(limited, tc.reason) {
 					t.Fatalf("decoder lost its guard: %q %+v", limited, values)
 				}
 				return
 			}
-			if limited != "" || len(values) != 1 || values[0].value != tc.value {
+			wantValues := 0
+			if tc.value != "" {
+				wantValues = 1
+			}
+			if limited != "" || len(values) != wantValues || wantValues != 0 && values[0].value != tc.value {
 				t.Fatalf("decoder lost supported literal: %q %+v", limited, values)
 			}
 		})

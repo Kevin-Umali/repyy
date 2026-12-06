@@ -139,14 +139,18 @@ func jsTableLookup(index []int, code []byte, tables map[string]jsStringTable) (j
 	return table.values[position], true
 }
 
-// decodeJS recovers only literal data and constant indexes into unmodified
-// literal string tables. It never executes functions or arbitrary expressions.
+// decodeJS recovers literal data and constant indexes into literal string tables
+// with proven order. It never executes functions or arbitrary expressions.
 func decodeJS(path string, data []byte) ([]jsRecovered, string) {
+	return decodeJSWithBudget(path, data, 50*time.Millisecond)
+}
+
+func decodeJSWithBudget(path string, data []byte, budget time.Duration) ([]jsRecovered, string) {
 	if len(data) > jsDecodeMaxSource {
 		return nil, "JavaScript decoder source-byte limit"
 	}
 	projection := codeProjection(path, data)
-	deadline := time.Now().Add(50 * time.Millisecond)
+	deadline := time.Now().Add(budget)
 	values := make([]jsRecovered, 0)
 	outputBytes := 0
 	add := func(value string, start, end int, method string, origins ...jsSpan) bool {
@@ -315,6 +319,9 @@ func decodeJS(path string, data []byte) ([]jsRecovered, string) {
 	if bytes.Contains(data, []byte("push")) && bytes.Contains(data, []byte("shift")) {
 		for cursor, attempts := 0, 0; cursor < len(data); attempts++ {
 			index := jsDynamicRotation.FindIndex(data[cursor:])
+			if time.Now().After(deadline) {
+				return values, "JavaScript decoder time limit"
+			}
 			if index == nil {
 				break
 			}
