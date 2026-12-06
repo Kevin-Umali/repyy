@@ -1,5 +1,7 @@
 BINARY := bin/repyy
+# x-release-please-start-version
 VERSION ?= 0.8.0
+# x-release-please-end
 
 .PHONY: build test check bench bench-noise security intel install clean site-dev site-check site-build site-preview site-format
 

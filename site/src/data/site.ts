@@ -1,3 +1,5 @@
+import releaseManifest from "../../../.release-please-manifest.json";
+
 export const siteMetadata = {
   name: "repyy",
   origin: "https://repyy.dev",
@@ -6,6 +8,6 @@ export const siteMetadata = {
 } as const;
 
 export const release = {
-  version: "v0.8.0",
+  version: `v${releaseManifest["."]}`,
   notes: "/changelog/",
 } as const;
