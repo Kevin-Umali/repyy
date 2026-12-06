@@ -144,3 +144,50 @@ shell scripts use shfmt. Generated HTML reports are deliberately excluded: their
 JavaScript are protected by hashes in the report's Content Security Policy. Regenerate sample
 reports with the [benchmark runner](demo/README.md), then run `python3 site/check_docs.py` to check
 their integrity. Inert parser fixtures also retain their exact source bytes.
+
+### Release automation
+
+Squash feature and fix PRs with conventional titles (`feat:`, `fix:`, or
+`feat!:` for a breaking change). Release Please maintains one release PR on
+`release-please--branches--main`, updating `Makefile`, `site/CHANGELOG.md`, and
+`.release-please-manifest.json`. Review and merge that PR through protected main.
+The action only proposes PRs; the existing Release workflow creates tags and
+publishes signed, attested, verified artifacts and package manifests.
+
+Before enabling the workflow, configure `REPYY_RELEASE_PR_TOKEN` as a dedicated
+fine-grained token limited to this repository, with Contents and Pull requests
+read/write access (and metadata read). A credential whose identity can open PRs
+and trigger their CI is necessary: PRs created with the default `GITHUB_TOKEN`
+do not trigger ordinary PR CI. Do not reuse the downstream package publisher
+credential. No repository settings or secrets are changed by this PR.
+
+After successful push CI on the merged release PR, Prepare release dispatches
+Release with that exact source SHA, even if main has advanced. Ordinary merges
+do not publish. A main workflow controller must also have passed CI before a
+release runs. If dispatch or publishing fails, rerun Prepare release or dispatch
+it manually after CI passes. Release accepts `source_sha` for that validated
+source, `tag` for an existing immutable tag, and `resume_run_id` to restore the
+original saved build. Published files cannot be rebuilt. After publication the
+pending label is removed so Release Please can propose the next version.
+
+The current main protection requires PRs and checks but zero formal approvals;
+merging the release PR is the maintainer's release decision. A separate reviewer
+approval is not imposed by the automation. Verify the new credential and a real
+generated PR's CI in GitHub before relying on automatic release preparation.
+
+Offline validation (the pinned action's lockfile uses `release-please@17.3.0`):
+
+```sh
+python3 -m unittest discover -s scripts -p 'test_*.py'
+go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
+validation_dir="$(mktemp -d)"
+npm install --prefix "$validation_dir" release-please@17.3.0 --ignore-scripts --no-audit --no-fund
+NODE_PATH="$validation_dir/node_modules" node scripts/prove-release-please.cjs
+```
+
+The offline proof uses the real strategy and updaters for successive feature and
+fix commits: it exercises the real `createPullRequests` create/update logic against an
+in-memory GitHub transport and verifies one PR number, combined notes, and
+matching Makefile/changelog versions. Live GitHub API behavior, credential permissions,
+protected-branch review, and a full signed publication remain live integration
+checks; this change does not publish a release to test them.
