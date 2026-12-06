@@ -26,7 +26,7 @@ var (
 	jsCharCodes       = regexp.MustCompile(`\bString\.fromCharCode\s*\(([^()]+)\)`)
 	jsCharCodeStart   = regexp.MustCompile(`\bString\.fromCharCode\s*\(`)
 	jsByteArray       = regexp.MustCompile(`\b(?:new\s+)?Uint8Array\s*\(\s*\[([^\]]+)\]\s*\)`)
-	jsDynamicRotation = regexp.MustCompile(`\[\s*['"]push['"]\s*\]\s*\([^\n]{0,128}\[\s*['"]shift['"]\s*\]\s*\(`)
+	jsDynamicRotation = regexp.MustCompile(`\[\s*['"]push['"]\s*\]\s*\([^\n]{0,128}\[\s*['"]shift['"]\s*\]\s*\(|(?:\[\s*['"]push['"]\s*\]|\.\s*push)\s*\(\s*[A-Za-z_$][A-Za-z0-9_$]*\s*(?:\[\s*['"]shift['"]\s*\]|\.\s*shift)\s*\(\s*\)\s*\)`)
 	jsArrayDecl       = regexp.MustCompile(`\bconst\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*\[`)
 	jsStaticLookup    = regexp.MustCompile(`\b([A-Za-z_$][A-Za-z0-9_$]*)\s*\[\s*(0x[0-9A-Fa-f]+|[0-9]+)\s*\]`)
 	jsTableAlias      = regexp.MustCompile(`(?:^|[^A-Za-z0-9_$])([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*([A-Za-z_$][A-Za-z0-9_$]*)\s*(?:[;,\n]|$)`)
@@ -250,8 +250,17 @@ func decodeJS(path string, data []byte) ([]jsRecovered, string) {
 		}
 	}
 	unsupported := false
-	for _, pattern := range []*regexp.Regexp{jsCharCodes, jsByteArray} {
-		matches := pattern.FindAllSubmatchIndex(data, jsDecodeMaxValues+1)
+	for _, expression := range []struct {
+		token   string
+		pattern *regexp.Regexp
+	}{
+		{"String.fromCharCode", jsCharCodes},
+		{"Uint8Array", jsByteArray},
+	} {
+		if !bytes.Contains(data, []byte(expression.token)) {
+			continue
+		}
+		matches := expression.pattern.FindAllSubmatchIndex(data, jsDecodeMaxValues+1)
 		if len(matches) > jsDecodeMaxValues {
 			return values, "JavaScript decoder expression limit"
 		}
@@ -286,27 +295,56 @@ func decodeJS(path string, data []byte) ([]jsRecovered, string) {
 			}
 		}
 	}
-	starts := jsCharCodeStart.FindAllIndex(projection, jsDecodeMaxValues+1)
-	if len(starts) > jsDecodeMaxValues {
-		return values, "JavaScript decoder expression limit"
-	}
-	for _, index := range starts {
-		match := jsCharCodes.FindIndex(data[index[0]:])
-		if match == nil || match[0] != 0 {
-			unsupported = true
-			break
+	if bytes.Contains(projection, []byte("String.fromCharCode")) {
+		starts := jsCharCodeStart.FindAllIndex(projection, jsDecodeMaxValues+1)
+		if len(starts) > jsDecodeMaxValues {
+			return values, "JavaScript decoder expression limit"
+		}
+		for _, index := range starts {
+			match := jsCharCodes.FindIndex(data[index[0]:])
+			if match == nil || match[0] != 0 {
+				unsupported = true
+				break
+			}
 		}
 	}
 	tables, tableLimit := jsLiteralStringTables(data, projection, deadline)
 	if tableLimit != "" {
 		return values, tableLimit
 	}
-	for _, index := range jsDynamicRotation.FindAllIndex(data, 1) {
-		if projection[index[0]] == data[index[0]] {
-			unsupported = true
-			tables = nil // A rotated table cannot be indexed using its original order.
-			break
+	if bytes.Contains(data, []byte("push")) && bytes.Contains(data, []byte("shift")) {
+		for cursor, attempts := 0, 0; cursor < len(data); attempts++ {
+			index := jsDynamicRotation.FindIndex(data[cursor:])
+			if index == nil {
+				break
+			}
+			if attempts >= jsDecodeMaxValues {
+				return values, "JavaScript decoder rotation limit"
+			}
+			start := cursor + index[0]
+			// A decoy in a string/comment can overlap the next real rotation.
+			cursor = start + 1
+			if projection[start] != data[start] {
+				continue
+			}
+			rotated, limited := jsDecodeRotatedTable(data, deadline)
+			if limited != "" {
+				return values, limited
+			}
+			for _, value := range rotated {
+				if !add(value.value, value.start, value.end, value.method, value.origins...) {
+					return values, "JavaScript decoder output/value limit"
+				}
+			}
+			return values, ""
 		}
+	}
+	// Aliases, mutations, and indexes cannot recover values without a literal table.
+	if len(tables) == 0 {
+		if unsupported {
+			return values, "unsupported JavaScript literal expression or dynamic string-table rotation"
+		}
+		return values, ""
 	}
 	aliases := jsTableAlias.FindAllSubmatchIndex(projection, jsDecodeMaxValues+1)
 	if len(aliases) > jsDecodeMaxValues {
