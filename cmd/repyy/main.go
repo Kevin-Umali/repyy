@@ -7,7 +7,7 @@ import (
 	"github.com/Kevin-Umali/repyy/internal/app"
 )
 
-const developmentVersion = "0.8.0" // x-release-please-version
+const developmentVersion = "0.9.0" // x-release-please-version
 
 var version = developmentVersion + "-dev"
 
