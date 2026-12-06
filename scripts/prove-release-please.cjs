@@ -36,6 +36,9 @@ const github = {repository: {owner:'Kevin-Umali',repo:'repyy'}, getFileContentsO
  const make=second.updates.find(x=>x.path==='Makefile');
  const updated=make.updater.updateContent(fs.readFileSync('Makefile','utf8'));
  assert.match(updated,/^VERSION \?= 0\.9\.0$/m);
+ const cli=second.updates.find(x=>x.path==='cmd/repyy/main.go').updater.updateContent(fs.readFileSync('cmd/repyy/main.go','utf8'));
+ assert.match(cli,/const developmentVersion = "0\.9\.0"/);
+ assert.match(cli,/var version = developmentVersion \+ "-dev"/);
  const changelog=second.updates.find(x=>x.path==='site/CHANGELOG.md').updater.updateContent(fs.readFileSync('site/CHANGELOG.md','utf8'));
  assert.match(changelog,/^## \[0\.9\.0\]/m);
 

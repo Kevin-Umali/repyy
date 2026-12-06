@@ -23,8 +23,10 @@ class AutomationTests(unittest.TestCase):
                        base={"ref": "main"}, head={"ref": "release-please--branches--main", "repo": {"full_name": "owner/repo"}},
                        labels=[{"name": "autorelease: pending"}])
 
-    def run_prepare(self, prs, ci="true"):
-        files = [{"filename": name} for name in ("Makefile", "site/CHANGELOG.md", ".release-please-manifest.json")]
+    def run_prepare(self, prs, ci="true", omit_cli=False):
+        files = [{"filename": name} for name in ("Makefile", "site/CHANGELOG.md", ".release-please-manifest.json", "cmd/repyy/main.go")]
+        if omit_cli:
+            files = [item for item in files if item["filename"] != "cmd/repyy/main.go"]
         with patch.dict(os.environ, GITHUB_REPOSITORY="owner/repo", VALIDATED_SHA=self.sha), patch.object(prepare, "api", side_effect=[prs, files]), patch.object(prepare.subprocess, "check_output", return_value=ci), patch.object(prepare.subprocess, "run") as dispatch:
             prepare.main()
             return dispatch
@@ -59,3 +61,7 @@ class AutomationTests(unittest.TestCase):
     def test_manual_new_tag_check_does_not_dispatch(self):
         with patch("sys.argv", ["prepare-release.py", "--check"]):
             self.run_prepare([self.pr]).assert_not_called()
+
+    def test_release_pr_requires_synchronized_cli_version_file(self):
+        with self.assertRaisesRegex(ValueError, "Unexpected release PR files"):
+            self.run_prepare([self.pr], omit_cli=True)

@@ -38,7 +38,7 @@ def main():
         return
     number = candidates[0]["number"]
     files = api(f"repos/{repo}/pulls/{number}/files?per_page=100")
-    if {item["filename"] for item in files} != {"Makefile", "site/CHANGELOG.md", ".release-please-manifest.json"}:
+    if {item["filename"] for item in files} != {"Makefile", "site/CHANGELOG.md", ".release-please-manifest.json", "cmd/repyy/main.go"}:
         raise ValueError("Unexpected release PR files")
     if "--check" in sys.argv:
         return

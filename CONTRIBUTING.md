@@ -149,16 +149,18 @@ their integrity. Inert parser fixtures also retain their exact source bytes.
 
 Squash feature and fix PRs with conventional titles (`feat:`, `fix:`, or
 `feat!:` for a breaking change). Release Please maintains one release PR on
-`release-please--branches--main`, updating `Makefile`, `site/CHANGELOG.md`, and
-`.release-please-manifest.json`. Review and merge that PR through protected main.
+`release-please--branches--main`, updating `Makefile`, `site/CHANGELOG.md`,
+`cmd/repyy/main.go` (preserving the local `-dev` suffix), and
+`.release-please-manifest.json`. The site imports that manifest at build time. Review and merge that PR through protected main.
 The action only proposes PRs; the existing Release workflow creates tags and
 publishes signed, attested, verified artifacts and package manifests.
 
 Before enabling the workflow, configure `REPYY_RELEASE_PR_TOKEN` as a dedicated
 fine-grained token limited to this repository, with Contents and Pull requests
 read/write access (and metadata read). A credential whose identity can open PRs
-and trigger their CI is necessary: PRs created with the default `GITHUB_TOKEN`
-do not trigger ordinary PR CI. Do not reuse the downstream package publisher
+and trigger their CI is necessary. With the default `GITHUB_TOKEN`,
+`opened`, `synchronize`, and `reopened` PR CI requires human approval; this
+repository currently disables bot-created PRs through that token. Do not reuse the downstream package publisher
 credential. No repository settings or secrets are changed by this PR.
 
 After successful push CI on the merged release PR, Prepare release dispatches
@@ -188,6 +190,6 @@ NODE_PATH="$validation_dir/node_modules" node scripts/prove-release-please.cjs
 The offline proof uses the real strategy and updaters for successive feature and
 fix commits: it exercises the real `createPullRequests` create/update logic against an
 in-memory GitHub transport and verifies one PR number, combined notes, and
-matching Makefile/changelog versions. Live GitHub API behavior, credential permissions,
+matching Makefile/changelog and CLI development versions. Live GitHub API behavior, credential permissions,
 protected-branch review, and a full signed publication remain live integration
 checks; this change does not publish a release to test them.

@@ -7,7 +7,8 @@
     ".": {
       "changelog-path": "site/CHANGELOG.md",
       "extra-files": [
-        "Makefile"
+        "Makefile",
+        "cmd/repyy/main.go"
       ]
     }
   }
