@@ -3,6 +3,7 @@ package intel
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"slices"
 	"strconv"
 	"strings"
@@ -200,4 +201,17 @@ func (d *Database) MatchHash(data []byte) (FileHash, bool) {
 	h, ok := d.hashes[hex.EncodeToString(sum[:])]
 	h.References = slices.Clone(h.References)
 	return h, ok
+}
+
+// Digest identifies the complete indexed snapshot, including advisory metadata.
+func (d *Database) Digest() string {
+	if d == nil {
+		return ""
+	}
+	data, _ := json.Marshal(struct {
+		Packages map[string][]Package
+		Hashes   map[string]FileHash
+	}{d.packages, d.hashes})
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:])
 }

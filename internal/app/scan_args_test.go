@@ -36,3 +36,18 @@ func TestProfileDefaultsToBalanced(t *testing.T) {
 		t.Fatalf("unknown profile must be rejected, got %v", err)
 	}
 }
+
+func TestRepeatCacheIsOptInAndHostOnly(t *testing.T) {
+	t.Parallel()
+	defaults, err := parseScanArgs([]string{"."})
+	if err != nil || defaults.cacheDir != "" {
+		t.Fatalf("file analysis reuse must be off by default: %+v, %v", defaults, err)
+	}
+	enabled, err := parseScanArgs([]string{".", "--cache-dir", "/private/cache"})
+	if err != nil || enabled.cacheDir != "/private/cache" || len(enabled.targets) != 1 {
+		t.Fatalf("cache-dir parsing failed: %+v, %v", enabled, err)
+	}
+	if _, err := parseScanArgs([]string{".", "--cache-dir", "/private/cache", "--sandbox=docker"}); err == nil || !strings.Contains(err.Error(), "--cache-dir") {
+		t.Fatalf("unsupported cache mount must be rejected, got %v", err)
+	}
+}

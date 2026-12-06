@@ -26,6 +26,7 @@ type Rule struct {
 	AllowContextDowngrade *bool             `yaml:"allow_context_downgrade,omitempty" json:"allow_context_downgrade,omitempty"`
 	re                    *regexp.Regexp
 	screen                screen
+	branches              []ruleBranch
 }
 
 // Compile validates a rule and prepares its regular expression.
@@ -65,6 +66,7 @@ func (r *Rule) Compile() error {
 	}
 	r.re = re
 	r.screen = newScreen(r.Pattern)
+	r.branches = newRuleBranches(r.Pattern)
 	return nil
 }
 
@@ -89,6 +91,22 @@ func (r Rule) Applies(path string) bool {
 		}
 		if strings.HasPrefix(glob, "**/") {
 			if ok, _ := filepath.Match(strings.TrimPrefix(glob, "**/"), base); ok {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func (r Rule) matchesWhole(folded *foldedText) bool {
+	if folded == nil || len(r.branches) == 0 {
+		return true
+	}
+	for _, branch := range r.branches {
+		if branch.admitsFile(folded) {
+			// Fall back to the original rule if its derived matcher exceeds a
+			// regexp compiler limit.
+			if re := branch.foldedRE(); re == nil || re.Match(folded.data) {
 				return true
 			}
 		}

@@ -40,6 +40,8 @@ Scan options:
   --output PATH            write the report to a file
   --jobs N                 concurrent repositories (default 4)
   --config PATH            trusted external config/rules/suppressions
+  --cache-dir PATH         reuse file analysis after fresh content validation
+                           private directory outside all targets (host only)
   --include-dependencies   include dependency and cache directories
   --registry-check         look up declared npm/PyPI packages online (off by default)
   --history N|all          remote Git history depth (default 1)

@@ -1,0 +1,242 @@
+[
+  {
+    "name": "npm-tls",
+    "split": "positive",
+    "path": ".npmrc",
+    "rule": "PKG-012",
+    "line": 1,
+    "body": "strict-ssl=false\n"
+  },
+  {
+    "name": "npm-tls",
+    "split": "control",
+    "path": ".npmrc",
+    "rule": "PKG-012",
+    "line": 1,
+    "body": "strict-ssl=true\n"
+  },
+  {
+    "name": "npm-tls",
+    "split": "held-out",
+    "path": ".npmrc",
+    "rule": "PKG-012",
+    "line": 1,
+    "body": "strict-ssl = false # local\n"
+  },
+  {
+    "name": "yarn-tls",
+    "split": "positive",
+    "path": ".yarnrc.yml",
+    "rule": "YARN-003",
+    "line": 1,
+    "body": "enableStrictSsl: false\n"
+  },
+  {
+    "name": "yarn-tls",
+    "split": "control",
+    "path": ".yarnrc.yml",
+    "rule": "YARN-003",
+    "line": 1,
+    "body": "enableStrictSsl: true\n"
+  },
+  {
+    "name": "yarn-tls",
+    "split": "held-out",
+    "path": ".yarnrc.yml",
+    "rule": "YARN-003",
+    "line": 1,
+    "body": "enableStrictSsl: false # local\n"
+  },
+  {
+    "name": "yarn-integrity",
+    "split": "positive",
+    "path": ".yarnrc.yml",
+    "rule": "YARN-004",
+    "line": 1,
+    "body": "checksumBehavior: ignore\n"
+  },
+  {
+    "name": "yarn-integrity",
+    "split": "control",
+    "path": ".yarnrc.yml",
+    "rule": "YARN-004",
+    "line": 1,
+    "body": "checksumBehavior: throw\n"
+  },
+  {
+    "name": "yarn-integrity",
+    "split": "held-out",
+    "path": ".yarnrc.yml",
+    "rule": "YARN-004",
+    "line": 1,
+    "body": "checksumBehavior: \"ignore\"\n"
+  },
+  {
+    "name": "pip-host",
+    "split": "positive",
+    "path": "pip.conf",
+    "rule": "PY-006",
+    "line": 2,
+    "body": "[global]\ntrusted-host = packages.example\n"
+  },
+  {
+    "name": "pip-host",
+    "split": "control",
+    "path": "pip.conf",
+    "rule": "PY-006",
+    "line": 2,
+    "body": "[global]\n# trusted-host = packages.example\n"
+  },
+  {
+    "name": "pip-host",
+    "split": "held-out",
+    "path": "pip.conf",
+    "rule": "PY-006",
+    "line": 2,
+    "body": "[install]\ntrusted-host=mirror.example\n"
+  },
+  {
+    "name": "pipfile-tls",
+    "split": "positive",
+    "path": "Pipfile",
+    "rule": "PY-006",
+    "line": 3,
+    "body": "[[source]]\nurl=\"https://pypi.org/simple\"\nverify_ssl=false\n"
+  },
+  {
+    "name": "pipfile-tls",
+    "split": "control",
+    "path": "Pipfile",
+    "rule": "PY-006",
+    "line": 3,
+    "body": "[[source]]\nurl=\"https://pypi.org/simple\"\nverify_ssl=true\n"
+  },
+  {
+    "name": "pipfile-tls",
+    "split": "held-out",
+    "path": "Pipfile",
+    "rule": "PY-006",
+    "line": 2,
+    "body": "[[source]]\nverify_ssl = false # local\n"
+  },
+  {
+    "name": "uv-host",
+    "split": "positive",
+    "path": "uv.toml",
+    "rule": "PY-006",
+    "line": 1,
+    "body": "allow-insecure-host = [\"packages.example\"]\n"
+  },
+  {
+    "name": "uv-host",
+    "split": "control",
+    "path": "uv.toml",
+    "rule": "PY-006",
+    "line": 1,
+    "body": "allow-insecure-host = []\n"
+  },
+  {
+    "name": "uv-host",
+    "split": "held-out",
+    "path": "uv.toml",
+    "rule": "PY-006",
+    "line": 1,
+    "body": "allow-insecure-host=[\"mirror.example\"] # local\n"
+  },
+  {
+    "name": "cargo-tls",
+    "split": "positive",
+    "path": ".cargo/config.toml",
+    "rule": "RUST-006",
+    "line": 2,
+    "body": "[http]\ncheck-revoke=false\n"
+  },
+  {
+    "name": "cargo-tls",
+    "split": "control",
+    "path": ".cargo/config.toml",
+    "rule": "RUST-006",
+    "line": 2,
+    "body": "[http]\ncheck-revoke=true\n"
+  },
+  {
+    "name": "cargo-tls",
+    "split": "held-out",
+    "path": ".cargo/config.toml",
+    "rule": "RUST-006",
+    "line": 2,
+    "body": "[http]\ncheck-revoke = false # local\n"
+  },
+  {
+    "name": "bundler-tls",
+    "split": "positive",
+    "path": ".bundle/config",
+    "rule": "RUBY-003",
+    "line": 1,
+    "body": "BUNDLE_SSL_VERIFY_MODE: \"0\"\n"
+  },
+  {
+    "name": "bundler-tls",
+    "split": "control",
+    "path": ".bundle/config",
+    "rule": "RUBY-003",
+    "line": 1,
+    "body": "BUNDLE_SSL_VERIFY_MODE: \"1\"\n"
+  },
+  {
+    "name": "bundler-tls",
+    "split": "held-out",
+    "path": ".bundle/config",
+    "rule": "RUBY-003",
+    "line": 1,
+    "body": "BUNDLE_SSL_VERIFY_MODE: 0 # local\n"
+  },
+  {
+    "name": "composer-tls",
+    "split": "positive",
+    "path": "composer.json",
+    "rule": "PHP-004",
+    "line": 1,
+    "body": "{\"config\":{\"disable-tls\":true}}\n"
+  },
+  {
+    "name": "composer-tls",
+    "split": "control",
+    "path": "composer.json",
+    "rule": "PHP-004",
+    "line": 1,
+    "body": "{\"config\":{\"disable-tls\":false}}\n"
+  },
+  {
+    "name": "composer-tls",
+    "split": "held-out",
+    "path": "composer.json",
+    "rule": "PHP-004",
+    "line": 2,
+    "body": "{\n \"config\": {\"disable-tls\": true}\n}\n"
+  },
+  {
+    "name": "composer-http",
+    "split": "positive",
+    "path": "composer.json",
+    "rule": "PHP-004",
+    "line": 1,
+    "body": "{\"config\":{\"secure-http\":false}}\n"
+  },
+  {
+    "name": "composer-http",
+    "split": "control",
+    "path": "composer.json",
+    "rule": "PHP-004",
+    "line": 1,
+    "body": "{\"config\":{\"secure-http\":true}}\n"
+  },
+  {
+    "name": "composer-http",
+    "split": "held-out",
+    "path": "composer.json",
+    "rule": "PHP-004",
+    "line": 2,
+    "body": "{\n \"config\": {\"secure-http\": false}\n}\n"
+  }
+]

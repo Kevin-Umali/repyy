@@ -173,7 +173,7 @@ https://github.com/org/assignment-b</pre
         <section
           class="docs-section docs-searchable"
           id="scan-flags"
-          data-search="scan flags options defaults file format output jobs config dependencies history keep workdir sandbox fail timeout max files bytes detail progress color severity confidence group"
+          data-search="scan flags options defaults file format output jobs config cache dependencies history keep workdir sandbox fail timeout max files bytes detail progress color severity confidence group"
         >
           <h2>All <code>scan</code> flags</h2>
           <div class="flag-grid">
@@ -184,6 +184,10 @@ https://github.com/org/assignment-b</pre
             </span>
             <code>--output PATH</code><span>Write a text or file format to a path such as <code>review.html</code>.</span>
             <code>--jobs N</code><span>Concurrent repositories, 1–128; default <code>4</code>. Docker caps effective concurrency at 4.</span>
+            <code>--cache-dir PATH</code><span>
+              Reuse file analysis across host scans on Unix. Choose a private directory outside every scan target. Repyy checks file contents on each scan.
+              The cache is off by default.
+            </span>
             <code>--config PATH</code
             ><span>Load a reviewed version-1 YAML file with custom rules and suppressions. See <a href="../configuration/">configuration</a>.</span>
             <code>--include-dependencies</code

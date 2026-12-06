@@ -26,6 +26,7 @@ type walkStep struct {
 	manifest  *declaredManifest
 	progress  bool
 	done      chan struct{}
+	cache     *fileCache
 }
 
 func newWalkStep() *walkStep {
@@ -76,7 +77,7 @@ type fileJob struct {
 
 // walk visits root, scans regular files on a worker pool, and calls apply for each
 // step in walk order from the calling goroutine.
-func (s *Scanner) walk(ctx context.Context, root string, confined *os.Root, apply func(*walkStep)) error {
+func (s *Scanner) walk(ctx context.Context, root string, confined *os.Root, cache *fileCache, apply func(*walkStep)) error {
 	workers := runtime.GOMAXPROCS(0)
 	ordered := make(chan *walkStep, workers*4)
 	jobs := make(chan fileJob, workers*4)
@@ -163,6 +164,7 @@ func (s *Scanner) walk(ctx context.Context, root string, confined *os.Root, appl
 			}
 			files++
 			step := newWalkStep()
+			step.cache = cache
 			step.coverage.FilesScanned = 1
 			step.progress = true
 			if info.Size() > s.opts.Limits.MaxFileBytes {
@@ -214,6 +216,10 @@ func (s *Scanner) scanFile(ctx context.Context, confined *os.Root, rel string, i
 			step.cargoPath, step.cargoData = rel, data
 		}
 	}
+	digest, reused := step.cache.reuse(rel, data, info.Mode(), step)
+	if reused {
+		return
+	}
 	dependencies := s.scanContent(rel, data, info.Mode(), step.add, &step.coverage)
 	if s.opts.Registry != nil {
 		if ownName := npmPackageName(rel, data); ownName != "" || len(dependencies) > 0 {
@@ -224,6 +230,7 @@ func (s *Scanner) scanFile(ctx context.Context, confined *os.Root, rel string, i
 		s.scanArchive(ctx, rel, data, 1, step.add, &step.coverage)
 	}
 	if s.opts.Profile != ProfileComprehensive {
-		corroborateCapabilities(step.findings)
+		corroborateCapabilities(step.findings, rel, data)
 	}
+	step.cache.remember(rel, digest, info.Mode(), step)
 }

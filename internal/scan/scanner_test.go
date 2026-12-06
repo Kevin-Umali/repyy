@@ -1110,3 +1110,20 @@ func TestOctoberPackageIndicators(t *testing.T) {
 		})
 	}
 }
+
+func TestBuiltinRuleCopiesCanBeEditedIndependently(t *testing.T) {
+	t.Parallel()
+	first, second := BuiltinRules(), BuiltinRules()
+	for i, rule := range first {
+		if len(rule.Globs) == 0 {
+			continue
+		}
+		first[i].Globs[0] = "local-only"
+		*first[i].AllowContextDowngrade = !*second[i].AllowContextDowngrade
+		if second[i].Globs[0] == "local-only" || *first[i].AllowContextDowngrade == *second[i].AllowContextDowngrade {
+			t.Fatalf("editing a copy of %s changed another caller's policy", rule.ID)
+		}
+		return
+	}
+	t.Fatal("expected a built-in path-scoped rule")
+}

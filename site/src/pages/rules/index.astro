@@ -128,7 +128,7 @@ const categories = [...new Set(catalog.rules.map((rule) => rule.category))].sort
         (!query || entry.textContent?.toLowerCase().includes(query)) &&
         (!category?.value || entry.dataset.category === category.value) &&
         (!severity?.value || entry.dataset.severity === severity.value);
-      entry.hidden = !show;
+      if (entry.hidden === show) entry.hidden = !show;
       if (show) count++;
     }
     if (status)
