@@ -2,6 +2,26 @@
 
 All notable changes are documented here. The project follows Semantic Versioning after the first published release.
 
+## [0.9.0](https://github.com/Kevin-Umali/repyy/compare/v0.8.0...v0.9.0) (2026-12-06)
+
+
+### Features
+
+* **scan:** add an opt-in private cache for repeat host scans ([e56ba15](https://github.com/Kevin-Umali/repyy/commit/e56ba150e83661fd64a00045a2c2a7b429a83f40))
+* **scan:** detect disabled verification in package-manager configuration ([e56ba15](https://github.com/Kevin-Umali/repyy/commit/e56ba150e83661fd64a00045a2c2a7b429a83f40))
+
+
+### Bug Fixes
+
+* **scan:** resolve bounded literal JavaScript string-table rotations during static analysis ([e56ba15](https://github.com/Kevin-Umali/repyy/commit/e56ba150e83661fd64a00045a2c2a7b429a83f40))
+
+
+### Performance Improvements
+
+* **bench:** run 121 offline cases in one scanner invocation ([e56ba15](https://github.com/Kevin-Umali/repyy/commit/e56ba150e83661fd64a00045a2c2a7b429a83f40))
+* **scan:** speed up full repository scans and reduce high-severity noise ([e56ba15](https://github.com/Kevin-Umali/repyy/commit/e56ba150e83661fd64a00045a2c2a7b429a83f40))
+* **site:** skip redundant visibility updates while filtering rules ([e56ba15](https://github.com/Kevin-Umali/repyy/commit/e56ba150e83661fd64a00045a2c2a7b429a83f40))
+
 ## [Unreleased]
 
 ## [0.8.0] - 2026-11-26
