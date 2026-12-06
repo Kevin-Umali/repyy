@@ -263,6 +263,8 @@ jobs:
         run: |
           set -euo pipefail
           python3 scripts/benchmark.py --binary "$RUNNER_TEMP/repyy" --output "$RUNNER_TEMP/benchmark" --check
+          python3 scripts/hard_benchmark/run.py --binary "$RUNNER_TEMP/repyy" --work "$RUNNER_TEMP/offline-fixtures" \
+            --output "$RUNNER_TEMP/benchmark/offline-fixtures.json" fixtures config --check
           test "$("$RUNNER_TEMP/repyy" intel export | wc -c)" -le $((16 * 1024 * 1024))
       - name: Save benchmark results
         if: always() && runner.os == 'Linux'

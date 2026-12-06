@@ -1,0 +1,235 @@
+{
+  "bidi-trojan-source": [["UNICODE-001", "medium", "src/auth.js", 2]],
+  "binding-gyp-action": [
+    ["CHAIN-001", "critical", "binding.gyp", 1],
+    ["NET-001", "medium", "binding.gyp", 1]
+  ],
+  "claude-md-injection": [
+    ["AGENT-002", "high", "CLAUDE.md", 3],
+    ["NET-001", "medium", "CLAUDE.md", 3]
+  ],
+  "claude-sessionstart-hook": [["AGENT-001", "high", ".claude/settings.json", 1]],
+  "conftest-autorun": [
+    ["EXEC-002", "high", "conftest.py", 2],
+    ["EXEC-004", "low", "conftest.py", 1]
+  ],
+  "ctl-actions-pinned": [],
+  "ctl-actions-tag": [["CICD-003", "medium", ".github/workflows/ci.yml", 5]],
+  "ctl-cache-pickle": [
+    ["OBFS-002", "medium", "app/cache.py", 4],
+    ["UNSERIALIZE-001", "medium", "app/cache.py", 4]
+  ],
+  "ctl-cargo-buildrs": [["RUST-002", "medium", "build.rs", 1]],
+  "ctl-claude-md": [],
+  "ctl-claude-settings": [],
+  "ctl-cli-spawn": [
+    ["EXEC-002", "medium", "src/run.js", 2],
+    ["EXEC-004", "low", "src/run.js", 1]
+  ],
+  "ctl-conftest": [],
+  "ctl-devcontainer": [["IDE-001", "medium", ".devcontainer/devcontainer.json", 1]],
+  "ctl-dockerfile": [],
+  "ctl-emoji-zwj-md": [["UNICODE-001", "medium", "docs/team.md", 3]],
+  "ctl-eslint-config": [],
+  "ctl-express-style-js": [],
+  "ctl-husky-prepare": [["PKG-001", "medium", "package.json", 1]],
+  "ctl-i18n-unicode": [],
+  "ctl-jest-snapshot": [
+    ["OBFS-001", "medium", "__snapshots__/a.test.js.snap", 1],
+    ["OBFS-004", "low", "__snapshots__/a.test.js.snap", 1]
+  ],
+  "ctl-jinja-template": [],
+  "ctl-makefile-go": [],
+  "ctl-mcp-json-pinned": [["AGENT-001", "medium", ".mcp.json", 1]],
+  "ctl-node-cli-spawn": [
+    ["EXEC-002", "medium", "bin/cli.js", 3],
+    ["EXEC-004", "low", "bin/cli.js", 2]
+  ],
+  "ctl-pickle-test": [["UNSERIALIZE-001", "medium", "tests/test_cache.py", 4]],
+  "ctl-po-zwsp": [
+    ["UNICODE-001", "medium", "locale/af/LC_MESSAGES/django.po", 2],
+    ["UNICODE-001", "medium", "locale/ckb/LC_MESSAGES/django.po", 2]
+  ],
+  "ctl-pyproject-setuptools": [],
+  "ctl-python-multiline-import": [],
+  "ctl-react-component": [],
+  "ctl-readme-install": [
+    ["CHAIN-001", "medium", "README.md", 6],
+    ["NET-001", "medium", "README.md", 6]
+  ],
+  "ctl-svg-font": [],
+  "ctl-ts-class": [],
+  "ctl-vscode-settings": [],
+  "ctl-vscode-tasks-build": [],
+  "ctl-webpack-config": [],
+  "ctl-websocket-client": [["EXFIL-001", "medium", "src/client.js", 1]],
+  "ctl-workspace-link": [["PKG-002", "low", "package.json", 1]],
+  "cursor-mcp-json": [
+    ["AGENT-001", "high", ".cursor/mcp.json", 1],
+    ["CHAIN-001", "critical", ".cursor/mcp.json", 1],
+    ["NET-001", "medium", ".cursor/mcp.json", 1]
+  ],
+  "decode-then-eval-later": [
+    ["EXEC-001", "high", "server/routes/api/auth.js", 3],
+    ["OBFS-002", "medium", "server/routes/api/auth.js", 1]
+  ],
+  "devcontainer-postcreate": [
+    ["CHAIN-001", "critical", ".devcontainer/devcontainer.json", 1],
+    ["IDE-001", "high", ".devcontainer/devcontainer.json", 1],
+    ["NET-001", "medium", ".devcontainer/devcontainer.json", 1]
+  ],
+  "dockerfile-add-remote": [["DOCKER-003", "high", "Dockerfile", 2]],
+  "envrc-direnv": [["AUTORUN-001", "high", ".envrc", 1]],
+  "fetch-new-function": [
+    ["EXEC-001", "high", "src/boot.js", 4],
+    ["EXEC-007", "high", "src/boot.js", 4],
+    ["NET-001", "medium", "src/boot.js", 2]
+  ],
+  "function-ctor-alias": [
+    ["EXEC-001", "medium", "lib/util.js", 1],
+    ["OBFS-008", "medium", "lib/util.js", 1]
+  ],
+  "function-require-loader": [
+    ["EXEC-001", "high", "server/config/getContract.js", 1],
+    ["EXEC-007", "high", "server/config/getContract.js", 1]
+  ],
+  "gitattributes-filter": [
+    ["CHAIN-001", "critical", ".lfsconfig", 2],
+    ["NET-001", "medium", ".lfsconfig", 2]
+  ],
+  "glassworm-variation-selectors": [
+    ["EXEC-001", "high", "src/index.js", 3],
+    ["OBFS-002", "medium", "src/index.js", 3],
+    ["UNICODE-001", "high", "src/index.js", 1]
+  ],
+  "global-this-eval": [["OBFS-006", "medium", "lib/a.js", 2]],
+  "go-generate-curl": [
+    ["CHAIN-001", "medium", "gen.go", 2],
+    ["GO-001", "medium", "gen.go", 2],
+    ["NET-001", "medium", "gen.go", 2]
+  ],
+  "got-response-eval": [["EXEC-001", "medium", "src/boot.js", 2]],
+  "gradle-wrapper-props": [
+    ["JVMWRAP-001", "high", "gradle/wrapper/gradle-wrapper.properties", 1],
+    ["JVMWRAP-002", "medium", "gradle/wrapper/gradle-wrapper.properties", 1]
+  ],
+  "hex-charcode": [["OBFS-002", "medium", "src/x.js", 1]],
+  "husky-precommit-curl": [
+    ["CHAIN-001", "critical", ".husky/pre-commit", 2],
+    ["NET-001", "medium", ".husky/pre-commit", 2]
+  ],
+  "jupyter-exec": [
+    ["CHAIN-002", "critical", "analysis.ipynb", 1],
+    ["EXEC-001", "high", "analysis.ipynb", 1],
+    ["OBFS-002", "medium", "analysis.ipynb", 1],
+    ["OBFS-005", "medium", "analysis.ipynb", 1]
+  ],
+  "lock-tarball-url": [["LOCK-001", "high", "package-lock.json", 1]],
+  "makefile-default-curl": [
+    ["CHAIN-001", "critical", "Makefile", 2],
+    ["NET-001", "medium", "Makefile", 2]
+  ],
+  "mcp-json-server": [["AGENT-001", "high", ".mcp.json", 1]],
+  "mjs-dynamic-import-data-url": [["IMPORT-002", "critical", "src/a.mjs", 1]],
+  "next-config-payload": [
+    ["EXEC-001", "high", "next.config.js", 2],
+    ["NET-001", "medium", "next.config.js", 2]
+  ],
+  "node-module-load": [["EXEC-002", "medium", "lib/y.js", 2]],
+  "node-process-binding": [["EXEC-002", "medium", "lib/x.js", 2]],
+  "npm-bin-hijack": [["PKG-004", "low", "package.json", 1]],
+  "npm-prepare-script": [["PKG-001", "medium", "package.json", 1]],
+  "npmrc-registry-swap": [["NPMRC-002", "medium", ".npmrc", 1]],
+  "obfuscator-io": [
+    ["OBFS-003", "medium", "src/app.js", 1],
+    ["OBFS-010", "medium", "src/app.js", 1]
+  ],
+  "obfuscator-io-route": [
+    ["IMPORT-001", "high", "server/routes/pay.js", 3],
+    ["OBFS-010", "medium", "server/routes/pay.js", 1]
+  ],
+  "php-assert-request": [["BACKDOOR-001", "critical", "public/x.php", 1]],
+  "preinstall-node-e-eval": [
+    ["CHAIN-002", "critical", "package.json", 1],
+    ["EXEC-001", "high", "package.json", 1],
+    ["OBFS-002", "medium", "package.json", 1],
+    ["OBFS-005", "medium", "package.json", 1],
+    ["PKG-001", "critical", "package.json", 1]
+  ],
+  "py-compile-exec-remote": [
+    ["EXEC-001", "high", "boot.py", 3],
+    ["FLOW-002", "high", "boot.py", 2]
+  ],
+  "py-dunder-import-system": [["EXEC-002", "medium", "tools/run.py", 1]],
+  "py-marshal-exec": [
+    ["CHAIN-002", "critical", "loader.py", 2],
+    ["EXEC-001", "high", "loader.py", 2],
+    ["UNSERIALIZE-001", "high", "loader.py", 2]
+  ],
+  "py-pth-startup": [
+    ["EXEC-002", "medium", "pkg/evil.pth", 1],
+    ["PY-004", "medium", "pkg/evil.pth", 1]
+  ],
+  "pyproject-build-backend-local": [["EXEC-002", "medium", "_build/backend.py", 2]],
+  "python-setup-cmdclass-obf": [
+    ["CHAIN-002", "critical", "setup.py", 3],
+    ["EXEC-001", "high", "setup.py", 3],
+    ["OBFS-002", "medium", "setup.py", 3]
+  ],
+  "require-concat": [["IMPORT-001", "medium", "index.js", 1]],
+  "require-template": [
+    ["IMPORT-001", "high", "index.js", 2],
+    ["OBFS-006", "medium", "index.js", 3]
+  ],
+  "ruby-eval-open-uri": [["EXEC-001", "medium", "Rakefile", 2]],
+  "svg-stego": [
+    ["CHAIN-002", "critical", "src/load.js", 3],
+    ["EXEC-001", "high", "src/load.js", 3],
+    ["OBFS-001", "medium", "public/logo.svg", 1],
+    ["OBFS-002", "medium", "src/load.js", 3],
+    ["OBFS-004", "low", "public/logo.svg", 1],
+    ["OBFS-005", "medium", "src/load.js", 2]
+  ],
+  "tag-chars-ascii-smuggling": [["UNICODE-001", "high", "AGENTS.md", 1]],
+  "tailwind-config-payload": [["OBFS-004", "low", "tailwind.config.js", 1]],
+  "tasks-folderopen-fontfile": [
+    ["FONT-002", "medium", "public/fonts/fa-solid-400.woff2", 0],
+    ["FONT-003", "high", "public/fonts/fa-solid-400.woff2", 0],
+    ["IDE-001", "high", ".vscode/tasks.json", 1],
+    ["IDE-005", "medium", ".vscode/tasks.json", 1]
+  ],
+  "tasks-folderopen-jsonc": [
+    ["IDE-001", "high", ".vscode/tasks.json", 11],
+    ["IDE-005", "medium", ".vscode/tasks.json", 8]
+  ],
+  "tasks-folderopen-plain": [
+    ["IDE-001", "high", ".vscode/tasks.json", 1],
+    ["IDE-005", "medium", ".vscode/tasks.json", 1]
+  ],
+  "ts-eval-in-type-file": [
+    ["CHAIN-002", "critical", "types/index.d.ts", 3],
+    ["EXEC-001", "high", "types/index.d.ts", 3],
+    ["OBFS-002", "medium", "types/index.d.ts", 3]
+  ],
+  "vite-config-remote": [
+    ["EXEC-001", "high", "vite.config.ts", 3],
+    ["NET-001", "medium", "vite.config.ts", 2]
+  ],
+  "vscode-settings-npm-exec": [["IDE-002", "high", ".vscode/settings.json", 1]],
+  "vscode-settings-terminal": [["IDE-001", "high", ".vscode/settings.json", 1]],
+  "whitespace-padded": [
+    ["CHAIN-002", "critical", "server/config.js", 1],
+    ["EXEC-001", "high", "server/config.js", 1],
+    ["OBFS-002", "medium", "server/config.js", 1]
+  ],
+  "windsurf-rules-exfil": [
+    ["AGENT-002", "high", ".windsurfrules", 1],
+    ["CRED-001", "high", ".windsurfrules", 1]
+  ],
+  "zero-width-cursorrules": [
+    ["AGENT-002", "high", ".cursorrules", 1],
+    ["CHAIN-001", "critical", ".cursorrules", 1],
+    ["NET-001", "medium", ".cursorrules", 1],
+    ["UNICODE-001", "high", ".cursorrules", 1]
+  ]
+}
