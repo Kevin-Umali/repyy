@@ -1,9 +1,8 @@
 ---
 import BaseLayout from "./BaseLayout.astro";
-import Brand from "../components/Brand.astro";
-import StatusLine from "../components/StatusLine.astro";
+import SiteFooter from "../components/SiteFooter.astro";
+import SiteHeader from "../components/SiteHeader.astro";
 import { getGuide, guideGroups, guides, type Guide } from "../data/guides";
-import { release } from "../data/site";
 import "../styles/docs.css";
 
 interface Props {
@@ -16,28 +15,13 @@ const previous = currentIndex > 0 ? guides[currentIndex - 1] : undefined;
 const next = currentIndex < guides.length - 1 ? guides[currentIndex + 1] : undefined;
 const isDocsHome = guide.slug === "docs";
 const bodyClass = isDocsHome ? "docs-page docs-home" : "docs-page";
+const group = guideGroups.find(({ slugs }) => (slugs as readonly string[]).includes(guide.slug))?.label;
 const sectionLabel = (id: string, label: string) => (id === "overview" ? "Overview" : label);
+const navLabel = (item: Guide) => (item.slug === "docs" ? "Documentation home" : item.label);
 ---
 
 <BaseLayout title={guide.title} description={guide.description} rootClass="docs-root" {bodyClass}>
-  <header class="tabbar docs-header" slot="header">
-    <a class="skip" href="#docs-main">Skip to {guide.label}</a>
-    <div>
-      <span class="docs-brand"><Brand href="/" section="docs" /></span>
-      <div class="docs-search">
-        <label for="docs-search">
-          <span>Search documentation</span>
-          <kbd class="docs-search-key" aria-hidden="true">/</kbd>
-          <input id="docs-search" type="search" placeholder="search the docs" autocomplete="off" />
-        </label>
-        <p id="docs-search-status" class="visually-hidden" role="status" aria-atomic="true"></p>
-      </div>
-      <nav class="ext" aria-label="Site">
-        <a href={release.notes}>{release.version}</a>
-        <a href="https://github.com/Kevin-Umali/repyy">github ↗</a>
-      </nav>
-    </div>
-  </header>
+  <SiteHeader slot="header" section="docs" current={guide.slug} skipTo="#docs-main" skipLabel={`Skip to ${guide.label}`} />
 
   <div class="docs-shell">
     <aside class="docs-sidebar">
@@ -48,7 +32,7 @@ const sectionLabel = (id: string, label: string) => (id === "overview" ? "Overvi
               <strong>{label}</strong>
               {slugs.map(getGuide).map((item) => (
                 <a href={item.route} aria-current={item.slug === guide.slug ? "page" : undefined}>
-                  {item.slug === "docs" ? "Overview" : item.label}
+                  {navLabel(item)}
                 </a>
               ))}
             </div>
@@ -58,41 +42,44 @@ const sectionLabel = (id: string, label: string) => (id === "overview" ? "Overvi
     </aside>
 
     <main class="docs-main" id="docs-main">
-      <div class="docs-compact-nav">
-        {!isDocsHome && <a class="docs-guide-link" href="/docs/">All guides</a>}
-        <details class="docs-section-menu">
-          <summary>On this page</summary>
-          <div class="docs-toc-links">
-            {guide.sections.map((section) => <a href={`#${section.id}`}>{sectionLabel(section.id, section.label)}</a>)}
-          </div>
-        </details>
-      </div>
       {
         !isDocsHome && (
           <p class="docs-breadcrumb">
-            <a href="/docs/">docs</a>
+            <a href="/docs/">Docs</a>
             <span aria-hidden="true">/</span>
-            <span>{guide.slug}</span>
+            <span>{group}</span>
+            <span aria-hidden="true">/</span>
+            <span aria-current="page">{guide.label}</span>
           </p>
         )
       }
+      <details class="docs-section-menu">
+        <summary>On this page</summary>
+        <div class="docs-toc-links">
+          {guide.sections.map((section) => <a href={`#${section.id}`}>{sectionLabel(section.id, section.label)}</a>)}
+        </div>
+      </details>
       <slot />
       {
         !isDocsHome && (
           <footer class="docs-footer">
             {previous ? (
               <a href={previous.route} data-guide-prev>
-                <kbd>[</kbd> {previous.label}
+                <small>
+                  <kbd>[</kbd> Previous
+                </small>
+                {navLabel(previous)}
               </a>
             ) : (
               <span />
             )}
-            {next ? (
+            {next && (
               <a href={next.route} data-guide-next>
-                {next.label} <kbd>]</kbd>
+                <small>
+                  Next <kbd>]</kbd>
+                </small>
+                {navLabel(next)}
               </a>
-            ) : (
-              <a href="/docs/">All documentation</a>
             )}
           </footer>
         )
@@ -109,28 +96,18 @@ const sectionLabel = (id: string, label: string) => (id === "overview" ? "Overvi
     </aside>
   </div>
 
-  <StatusLine
-    mode="DOCS"
-    where={guide.label}
+  <SiteFooter
     keys={[
-      { key: "/", label: "search" },
       { key: "[", label: "previous guide" },
       { key: "]", label: "next guide" },
-      { key: "p", label: "pause replay" },
+      { key: "p", label: "pause a terminal replay" },
     ]}
   />
 </BaseLayout>
 
 <script>
   import "../scripts/site.js";
-  import { mountKeys, mountStatus } from "../scripts/term/term-keys.js";
-
-  mountStatus({
-    sections: [],
-    links: [],
-    where: null,
-    pos: document.querySelector("[data-status-pos]"),
-  });
+  import { mountKeys } from "../scripts/term/term-keys.js";
 
   const follow = (selector: string) => {
     const link = document.querySelector<HTMLAnchorElement>(selector);

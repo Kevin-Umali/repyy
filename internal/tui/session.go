@@ -157,7 +157,7 @@ func newSession(ctx context.Context, opts Options, load LoadReport) *session {
 	case opts.PickReport:
 		m.showPicker()
 	}
-	m.help.Styles = help.Styles{ShortKey: strong, ShortSeparator: muted, Ellipsis: muted}
+	m.styleHelp()
 	return m
 }
 
@@ -229,7 +229,7 @@ func (m *session) startLoad(path string) tea.Cmd {
 	m.err = nil
 	m.pickerNotice = ""
 	m.spinner = spinner.New(spinner.WithSpinner(spinner.Dot), spinner.WithStyle(accent))
-	m.meter = progress.New(progress.WithWidth(max(1, min(m.bodyWidth(), 40))), progress.WithColors(lipgloss.Color("#f1b199")), progress.WithFillCharacters('━', '─'), progress.WithoutPercentage())
+	m.meter = progress.New(progress.WithWidth(max(1, min(m.bodyWidth(), 40))), progress.WithColors(theme.accent), progress.WithFillCharacters('━', '─'), progress.WithoutPercentage())
 	m.elapsed = stopwatch.New()
 	go func() {
 		defer close(task.done)
@@ -250,6 +250,7 @@ func (m *session) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 	case tea.BackgroundColorMsg:
 		setTheme(msg.IsDark())
+		m.styleHelp()
 		return m, nil
 	case tea.MouseClickMsg:
 		return m, m.click(msg.Mouse())
@@ -366,4 +367,10 @@ func (m *session) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 func (m *session) editing() bool {
 	return m.phase == enteringTarget || m.phase == enteringDestination || m.phase == choosingFormat || m.phase == ready && (m.review.pane == notesPane || m.review.pane == filtersPane ||
 		m.review.pane == findingsPane && m.review.findings.SettingFilter())
+}
+
+// styleHelp rebuilds the help styles from the current theme. Styles are values,
+// so they must be reassigned after the terminal reports its background.
+func (m *session) styleHelp() {
+	m.help.Styles = help.Styles{ShortKey: strong, ShortDesc: muted, ShortSeparator: divider, Ellipsis: muted}
 }

@@ -1,5 +1,4 @@
-const STEP = 460;
-const HOLD = 3800;
+const STEP = 320;
 
 export function mountTreeScan(root) {
   const rows = [...root.querySelectorAll("[data-row]")];
@@ -9,20 +8,6 @@ export function mountTreeScan(root) {
   let timer = 0;
   let visible = false;
   let i = 0;
-  let lastHits = "";
-
-  const reshuffle = () => {
-    let picked;
-    do {
-      const count = 2 + Math.floor(Math.random() * 2);
-      picked = [...rows.keys()]
-        .sort(() => Math.random() - 0.5)
-        .slice(0, count)
-        .sort((a, b) => a - b);
-    } while (picked.join() === lastHits);
-    lastHits = picked.join();
-    rows.forEach((r, n) => r.toggleAttribute("data-hit", picked.includes(n)));
-  };
 
   const count = (read) => {
     const hits = rows.slice(0, read).filter((r) => r.hasAttribute("data-hit")).length;
@@ -50,7 +35,6 @@ export function mountTreeScan(root) {
     if (!visible || reduced.matches) return;
     if (i === 0) {
       rows.forEach((r) => (r.dataset.state = "queued"));
-      reshuffle();
       moveCursor(rows[0], true);
       cursor?.setAttribute("data-on", "");
       count(0);
@@ -64,7 +48,6 @@ export function mountTreeScan(root) {
     } else {
       cursor?.removeAttribute("data-on");
       i = 0;
-      timer = setTimeout(step, HOLD);
     }
   };
 

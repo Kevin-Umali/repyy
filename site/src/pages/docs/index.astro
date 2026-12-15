@@ -1,38 +1,85 @@
 ---
 import DocsLayout from "../../layouts/DocsLayout.astro";
-import TermStage from "../../components/TermStage.astro";
-import { getGuide, guides } from "../../data/guides";
+import { getGuide, guideGroups } from "../../data/guides";
+import { installs } from "../../data/landing";
 
 const guide = getGuide("docs");
+const scan = "repyy scan ./repository --format tui";
+const blurbs: Record<string, string> = {
+  trust: "What a scan can and cannot tell you, scan statuses, exit codes, and how scan data is handled.",
+  verification: "Check signatures, SBOMs and build provenance for the release you download.",
+  "security-testing": "How the scanner itself is tested: CodeQL, regression tests and bounded fuzzing.",
+  about: "Why Repyy exists and who it is for.",
+};
+const groups = guideGroups.map(({ label, slugs }) => ({ label, guides: slugs.filter((slug) => slug !== "docs").map(getGuide) }));
 ---
 
 <DocsLayout guide={guide}>
   <section class="docs-hero docs-searchable" id="overview" data-search="documentation overview install sample report">
-    <h1>Get started with Repyy</h1>
+    <h1>Documentation</h1>
     <p>Scan an unfamiliar checkout and review the findings before you install dependencies or run the project.</p>
-    <div class="docs-overview-actions">
-      <a class="docs-install-link" href="/installation/">Install Repyy</a>
-      <a href="/demo/sample/sample.html">Open a sample report</a>
-    </div>
+    <button type="button" class="docs-home-search" data-palette-open aria-haspopup="dialog">
+      <span><span class="t-a" aria-hidden="true">❯</span> Search guides, flags and rules</span>
+      <kbd aria-hidden="true">/</kbd>
+    </button>
   </section>
 
-  <section class="docs-section docs-searchable" id="getting-started" data-search="getting started first scan local folder terminal tui interactive">
-    <h2>Run your first scan</h2>
-    <p>Replace <code>./repository</code> with the path to your checkout.</p>
-    <div class="docs-command">
-      <div><span>Scan and review in your terminal</span><button type="button" data-copy="repyy scan ./repository --format tui">Copy</button></div>
-      <code>repyy scan ./repository --format tui</code>
-    </div>
-    <p>Press <kbd>Enter</kbd> to open a finding, <kbd>h</kbd> for a Markdown handoff brief, or <kbd>e</kbd> to export the report. Check coverage before relying on the result.</p>
-    <TermStage
-      flow="tour"
-      caption="A replay of repyy scan with the tui format: the scan runs, three findings appear with a recommended action, and the report is exported as HTML."
-    />
-    <p class="docs-overview-preview"><a href="/cli/#interactive-review">Interactive review controls</a></p>
+  <section class="docs-section docs-searchable" id="getting-started" data-search="getting started first scan local folder terminal tui interactive install">
+    <h2>Start here</h2>
+    <ol class="docs-steps">
+      <li>
+        <h3>Install</h3>
+        <p>Homebrew, Scoop, Go, or a signed release download.</p>
+        <div class="docs-command">
+          <div><span>macOS</span><button type="button" data-copy={installs[0].command}>Copy</button></div>
+          <code>{installs[0].command}</code>
+        </div>
+        <p><a href="/installation/">Other platforms and verification</a></p>
+      </li>
+      <li>
+        <h3>Scan</h3>
+        <p>Replace <code>./repository</code> with the path to your checkout.</p>
+        <div class="docs-command">
+          <div><span>Scan and review in your terminal</span><button type="button" data-copy={scan}>Copy</button></div>
+          <code>{scan}</code>
+        </div>
+        <p><a href="/cli/#scan-flags">All scan flags</a></p>
+      </li>
+      <li>
+        <h3>Read the result</h3>
+        <p>
+          Press <kbd>Enter</kbd> to open a finding, <kbd>h</kbd> for a Markdown handoff brief, or <kbd>e</kbd> to export the report. Check coverage before
+          relying on the result.
+        </p>
+        <p><a href="/cli/#interactive-review">Interactive review controls</a></p>
+        <p><a href="/demo/sample/sample.html">Open a sample report</a></p>
+      </li>
+    </ol>
+  </section>
+
+  <section class="docs-section docs-searchable" id="guides" data-search="all guides browse reference index">
+    <h2>Browse the guides</h2>
+    {
+      groups.map(({ label, guides }) => (
+        <div class="docs-guide-group">
+          <h3>{label}</h3>
+          <ul class="docs-guide-cards">
+            {guides.map((item) => (
+              <li>
+                <a href={item.route}>
+                  <b>{item.label}</b>
+                  <span>{blurbs[item.slug] ?? item.description}</span>
+                </a>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ))
+    }
   </section>
 
   <section class="docs-section docs-searchable" id="choose-your-path" data-search="common tasks reference guides">
-    <h2>Next steps</h2>
+    <h2>Common tasks</h2>
     <ul class="docs-reference-links">
       <li id="verdicts-docs"><a href="/trust/#incomplete-scans-and-exit-codes">Understand scan statuses</a></li>
       <li id="reports-docs"><a href="/cli/#reports">Compare report formats</a></li>
@@ -45,81 +92,175 @@ const guide = getGuide("docs");
       <li id="intelligence"><a href="/intelligence/#status">Check the intelligence snapshot</a></li>
       <li id="agent-skill-docs"><a href="/agent-skill/#install">Install the Repyy agent skill</a></li>
     </ul>
-    <details class="docs-overview-guides docs-section-menu">
-      <summary>All guides</summary>
-      <div class="docs-toc-links">
-        {guides
-          .filter((item) => item.slug !== "docs")
-          .map((item) => <a href={item.route}>{item.label}</a>)}
-      </div>
-    </details>
   </section>
 </DocsLayout>
 
 <style>
-  .docs-overview-actions {
+  .docs-home-search {
     display: flex;
-    flex-wrap: wrap;
     align-items: center;
-    gap: 0.5rem 1.25rem;
-    margin-block-start: 1.25rem;
+    justify-content: space-between;
+    width: min(100%, 34rem);
+    min-height: 3rem;
+    margin-top: var(--s5);
+    padding: 0 var(--s4);
+    border: 1px solid var(--rule-strong);
+    border-radius: var(--radius-sm);
+    background: var(--pane);
+    color: var(--dim);
+    font: var(--t-small) / 1 var(--font-mono);
+    cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+    transition:
+      border-color var(--duration-quick) ease,
+      transform 160ms var(--ease-out);
   }
 
-  .docs-overview-actions a,
-  .docs-overview-preview a,
-  .docs-reference-links a {
-    display: inline-flex;
-    align-items: center;
-    min-block-size: 44px;
+  .docs-home-search:active {
+    transform: scale(0.99);
+  }
+
+  .docs-home-search kbd {
+    color: var(--dim);
+  }
+
+  .docs-steps {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 1px;
+    margin: var(--s5) 1px 0;
+    padding: 0;
+    list-style: none;
+    counter-reset: step;
+  }
+
+  .docs-steps li {
+    display: flex;
+    flex-direction: column;
+    gap: var(--s3);
+    min-width: 0;
+    padding: var(--s5);
+    outline: 1px solid var(--rule);
+    counter-increment: step;
+  }
+
+  .docs-steps li::before {
+    content: "0" counter(step);
     color: var(--accent);
+    font-size: var(--t-tiny);
+  }
+
+  .docs-section .docs-steps h3 {
+    margin: 0;
+    color: var(--fg);
+    font: 500 1.25rem / 1.25 var(--font-ui);
+    letter-spacing: -0.015em;
+  }
+
+  .docs-steps p {
+    color: var(--dim);
+    font: var(--t-small) / 1.6 var(--font-ui);
+  }
+
+  .docs-steps .docs-command {
+    margin: 0;
+  }
+
+  .docs-steps .docs-command > code {
+    overflow-x: auto;
+    white-space: nowrap;
+    scrollbar-width: none;
+  }
+
+  .docs-steps a,
+  .docs-reference-links a {
+    color: var(--fg);
     text-decoration: underline;
-    text-underline-offset: 0.18em;
+    text-decoration-color: var(--accent-deep);
+    text-underline-offset: 0.25em;
   }
 
-  .docs-overview-actions .docs-install-link {
-    padding-inline: 1rem;
-    border: 1px solid var(--accent);
-    background: var(--accent);
-    color: var(--bg);
-    font-size: 0.875rem;
-    font-weight: 600;
-    text-decoration: none;
+  .docs-steps a::after,
+  .docs-reference-links a::after {
+    content: " →";
+    color: var(--accent);
   }
 
-  .docs-install-link:hover {
-    opacity: 0.85;
+  .docs-section .docs-guide-group h3 {
+    margin: var(--s6) 0 var(--s3);
+    color: var(--faint);
+    font: 500 var(--t-tiny) / 1.5 var(--font-mono);
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
   }
 
-  .docs-overview-preview {
-    margin: 1.25rem 0 0;
+  .docs-guide-cards {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(16rem, 1fr));
+    gap: 1px;
+    margin: 0 1px;
+    padding: 0;
+    list-style: none;
   }
 
-  .docs-overview-preview .docs-overview-image {
-    display: block;
+  .docs-guide-cards li {
+    display: grid;
+    outline: 1px solid var(--rule);
   }
 
-  .docs-overview-preview img {
-    display: block;
-    inline-size: 100%;
-    block-size: auto;
-    border-radius: var(--radius-control);
+  .docs-guide-cards a {
+    display: grid;
+    gap: var(--s1);
+    align-content: start;
+    padding: var(--s5);
+    transition: background-color var(--duration-quick) ease;
+  }
+
+  .docs-guide-cards b {
+    font: 500 var(--t-body) / 1.3 var(--font-ui);
+  }
+
+  .docs-guide-cards span {
+    color: var(--dim);
+    font: var(--t-small) / 1.55 var(--font-ui);
+  }
+
+  @media (hover: hover) and (pointer: fine) {
+    .docs-home-search:hover {
+      border-color: var(--faint);
+      color: var(--fg);
+    }
+
+    .docs-guide-cards a:hover {
+      background: var(--pane);
+    }
   }
 
   .docs-reference-links {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 0.25rem 1rem;
+    gap: 0 var(--s6);
+    margin-top: var(--s4);
     padding-inline-start: 0;
     list-style: none;
   }
 
-  .docs-overview-guides {
-    display: none;
+  .docs-reference-links li {
+    border-bottom: 1px solid var(--rule);
   }
 
-  @media (max-width: 760px) {
-    .docs-overview-guides {
-      display: block;
+  .docs-reference-links a {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5ch;
+    min-block-size: 2.75rem;
+    font: var(--t-body) / 1.4 var(--font-ui);
+  }
+
+  @media (max-width: 900px) {
+    .docs-steps,
+    .docs-reference-links {
+      grid-template-columns: minmax(0, 1fr);
     }
   }
 </style>

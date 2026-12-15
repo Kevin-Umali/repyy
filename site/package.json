@@ -21,5 +21,8 @@
     "prettier": "3.9.6",
     "prettier-plugin-astro": "1.0.0",
     "typescript": "5.9.3"
+  },
+  "dependencies": {
+    "three": "0.187.0"
   }
 }

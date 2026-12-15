@@ -1,0 +1,155 @@
+---
+import { scenarios } from "../scripts/term/tui-screens.js";
+import "../styles/scan-stage.css";
+
+const scan = scenarios.sample;
+const COMMAND = "repyy scan . --format tui";
+const BADGE = { critical: "CRIT", high: "HIGH", medium: "MED", low: "LOW" } as const;
+type Severity = keyof typeof BADGE;
+const levels = Object.keys(BADGE) as Severity[];
+const findings = scan.findings.map((f) => ({ ...f, severity: f.severity as Severity, line: f.at.split(":")[1] }));
+const tally = levels.map((level) => ({ level, count: findings.filter((f) => f.severity === level).length }));
+const most = Math.max(...tally.map((t) => t.count));
+const POSTER = 1;
+const paths = ["package.json", ".github/workflows/ci.yml", ".vscode/tasks.json", "AGENTS.md", "Dockerfile", ".env.example", "fixtures/sample.zip", "src/setup.js"];
+---
+
+<figure
+  class="scan-stage"
+  data-scan-stage
+  data-screen="review"
+  data-selected={POSTER}
+  data-open
+  data-mode="auto"
+  data-command={COMMAND}
+  data-files={scan.files}
+  data-paths={paths.join("|")}
+>
+  <div class="ss-window">
+    <div class="ss-bar" aria-hidden="true">
+      <i></i><i></i><i></i>
+      <span>~/take-home</span>
+    </div>
+    <div class="ss-body">
+      <div class="ss-screen ss-prompt" aria-hidden="true">
+        <p><span class="t-m">~/take-home</span> <span class="t-a">❯</span> git clone https://github.com/acme-hiring/take-home .</p>
+        <p class="t-m">Cloning into '.'... done.</p>
+        <p class="ss-gap"><span class="t-m">~/take-home</span> <span class="t-a">❯</span> <span data-ss-typed>{COMMAND}</span><span class="caret"></span></p>
+      </div>
+
+      <div class="ss-screen ss-scan" aria-hidden="true">
+        <p class="ss-head"><span><span class="t-a">r/</span> <b>repyy</b> <span class="t-d">/</span> <span class="t-m">Scan</span></span></p>
+        <div class="ss-scan-body">
+          <p>Reading <b>{scan.target}</b></p>
+          <div class="ss-progress"><i data-ss-progress></i></div>
+          <p class="t-m"><b data-ss-count>{scan.files}</b> of {scan.files} files <span class="t-d">·</span> <span data-ss-path>{paths.at(-1)}</span></p>
+          <p class="ss-scan-note"><span class="t-g">●</span> static scan <span class="t-d">·</span> nothing in the target runs</p>
+        </div>
+      </div>
+
+      <div class="ss-screen ss-review">
+        <p class="ss-head" aria-hidden="true">
+          <span><span class="t-a">r/</span> <b>repyy</b> <span class="t-d">/</span> <span class="t-m">Review</span></span>
+          <span class="ss-target t-m">{scan.target}</span>
+          <span class="ss-pill">{scan.status}</span>
+        </p>
+        <p class="ss-tabs" aria-hidden="true">
+          <span class="t-a">● <b>1 Findings</b></span>
+          <span class="t-m">2 Repositories</span>
+          <span class="t-m">3 Coverage</span>
+          <i></i>
+        </p>
+        <div class="ss-cols">
+          <div class="ss-queue">
+            <p class="ss-summary t-m" aria-hidden="true">{findings.length} findings <span class="t-d">·</span> {scan.files} files read in {scan.elapsed}</p>
+            <ol class="ss-rows">
+              {
+                findings.map((f, i) => (
+                  <li class="ss-row" data-ss-row={i} data-action={f.action}>
+                    <button type="button" aria-expanded={i === POSTER ? "true" : "false"} aria-controls={`ss-evidence-${i}`}>
+                      <span class="ss-sev" data-sev={f.severity}>
+                        {BADGE[f.severity]}
+                      </span>
+                      <span class="ss-title">{f.title}</span>
+                      <span class="ss-at">
+                        {f.at} <span class="t-d">· {f.rule}</span>
+                      </span>
+                    </button>
+                    <div class="ss-evidence" id={`ss-evidence-${i}`}>
+                      <div>
+                        <div class="ss-evidence-in" data-sev={f.severity}>
+                          <p class="t-d">
+                            {f.category} · {f.confidence} confidence
+                          </p>
+                          {f.evidence ? (
+                            <p class="ss-code">
+                              <span class="t-d">{f.line}</span>
+                              <span>{f.evidence}</span>
+                            </p>
+                          ) : (
+                            <p class="ss-code">
+                              <span>No LICENSE file at the repository root.</span>
+                            </p>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  </li>
+                ))
+              }
+            </ol>
+          </div>
+
+          <div class="ss-side" aria-hidden="true">
+            <p class="ss-label">Severity</p>
+            <dl class="ss-bars">
+              {
+                tally.map(({ level, count }) => (
+                  <div>
+                    <dt data-sev={level}>{level}</dt>
+                    <dd>
+                      <i data-sev={level} style={`--w:${count / most}`} />
+                    </dd>
+                    <dd>{count}</dd>
+                  </div>
+                ))
+              }
+            </dl>
+            <p class="ss-label">Coverage</p>
+            <p><span class="t-g">●</span> <span class="t-g">complete</span> <span class="t-d">·</span> <span class="t-m">{scan.files} files</span></p>
+            <p class="ss-label">Next step</p>
+            <p class="ss-next" data-ss-next>{findings[POSTER].action}</p>
+          </div>
+        </div>
+        <p class="ss-notice" aria-hidden="true"><span class="t-g">✓</span> Saved HTML report to repyy-report.html</p>
+        <p class="ss-foot" aria-hidden="true">
+          <span class="ss-mode">REVIEW</span>
+          <span class="ss-keys">
+            <span><b>↑↓</b> move</span>
+            <span><b>enter</b> detail</span>
+            <span><b>e</b> export</span>
+            <span class="ss-wide"><b>h</b> handoff</span>
+            <span><b>q</b> quit</span>
+          </span>
+          <span class="ss-pos t-m"><span data-ss-pos>{POSTER + 1}</span> / {findings.length}</span>
+        </p>
+      </div>
+    </div>
+    <kbd class="ss-key" data-ss-key data-empty aria-hidden="true"></kbd>
+  </div>
+
+  <figcaption>
+    <p class="visually-hidden">
+      An interactive replay of repyy scan in the tui format. The scan reads {scan.files} files without running any of them and lists {findings.length} findings.
+      Select a finding to read its evidence and the suggested next step.
+    </p>
+    <button type="button" class="kbtn" data-scan-toggle>Replay</button>
+    <p class="ss-step" aria-hidden="true" data-ss-step>Pick a finding to read its evidence.</p>
+  </figcaption>
+</figure>
+
+<script>
+  import { mountScanStage } from "../scripts/scan-stage.js";
+
+  document.querySelectorAll<HTMLElement>("[data-scan-stage]").forEach(mountScanStage);
+</script>

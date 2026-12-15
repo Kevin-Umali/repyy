@@ -25,7 +25,7 @@ function noise(x, y) {
   return a + (b - a) * u + (c - a) * v + (a - b - c + d) * u * v;
 }
 
-export function mountWordmark(pre, { text = "repyy/", accentFrom = 5 } = {}) {
+export function mountWordmark(pre, { text = "repyy/", accentFrom = 5, playOn = "view" } = {}) {
   const reduced = window.matchMedia("(prefers-reduced-motion: reduce)");
   let cols = 0;
   let rows = 0;
@@ -203,9 +203,18 @@ export function mountWordmark(pre, { text = "repyy/", accentFrom = 5 } = {}) {
     sweep = -1;
     draw();
   }).observe(pre);
-  new IntersectionObserver(([entry]) => {
-    visible = entry.isIntersecting;
-    run();
-  }).observe(pre);
+  if (playOn === "hover") {
+    const play = (on) => () => {
+      visible = on;
+      run();
+    };
+    pre.addEventListener("pointerenter", play(true));
+    pre.addEventListener("pointerleave", play(false));
+  } else {
+    new IntersectionObserver(([entry]) => {
+      visible = entry.isIntersecting;
+      run();
+    }).observe(pre);
+  }
   reduced.addEventListener("change", run);
 }

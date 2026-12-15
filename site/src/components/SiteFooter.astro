@@ -1,0 +1,98 @@
+---
+import { release, siteMetadata } from "../data/site";
+
+export interface KeyHint {
+  key: string;
+  label: string;
+}
+
+interface Props {
+  keys?: KeyHint[];
+  mark?: boolean;
+}
+
+const { keys = [], mark = false } = Astro.props;
+const all: KeyHint[] = [{ key: "/", label: "search the docs" }, ...keys, { key: "?", label: "show this list" }, { key: "esc", label: "close" }];
+const columns = [
+  {
+    label: "Get started",
+    links: [
+      ["/installation/", "Install"],
+      ["/docs/", "Documentation"],
+      ["/cli/", "CLI reference"],
+      ["/demo/", "Demo and sample report"],
+    ],
+  },
+  {
+    label: "Reference",
+    links: [
+      ["/rules/", "Rule catalog"],
+      ["/coverage/", "Detection coverage"],
+      ["/configuration/", "Configuration"],
+      ["/agent-skill/", "Agent skill"],
+    ],
+  },
+  {
+    label: "Project",
+    links: [
+      ["/trust/", "Trust and limitations"],
+      ["/verification/", "Verify a download"],
+      ["/changelog/", "Changelog"],
+      ["/about/", "About"],
+    ],
+  },
+];
+---
+
+<footer class="site-footer">
+  <div>
+    {mark && <pre class="footer-mark" aria-hidden="true" data-wordmark />}
+    <div class="footer-grid">
+      <div>
+        <a class="brand" href="/"><span class="t-a">r/</span> <b>repyy</b></a>
+        <p>A static scan for a repository you have not run yet. MIT licensed, written in Go.</p>
+      </div>
+      {
+        columns.map(({ label, links }) => (
+          <div>
+            <strong>{label}</strong>
+            <ul>
+              {links.map(([href, text]) => (
+                <li>
+                  <a href={href}>{text}</a>
+                </li>
+              ))}
+            </ul>
+          </div>
+        ))
+      }
+    </div>
+    <p class="footer-base">
+      <span><a href={release.notes}>{release.version}</a> · <a href={siteMetadata.repository}>GitHub ↗</a></span>
+      <button type="button" data-keyhelp-open><kbd>?</kbd> keyboard shortcuts</button>
+    </p>
+  </div>
+</footer>
+
+<dialog class="keyhelp" data-keyhelp aria-labelledby="keyhelp-title">
+  <h2 id="keyhelp-title">Keyboard shortcuts</h2>
+  <dl>
+    {
+      all.map(({ key, label }) => (
+        <div>
+          <dt>{key}</dt>
+          <dd>{label}</dd>
+        </div>
+      ))
+    }
+  </dl>
+</dialog>
+
+<script>
+  import { mountWordmark } from "../scripts/term/ascii-wordmark.js";
+
+  const wordmark = document.querySelector<HTMLPreElement>("[data-wordmark]");
+  if (wordmark) mountWordmark(wordmark, { playOn: "hover" });
+  const help = document.querySelector<HTMLDialogElement>("[data-keyhelp]");
+  document.querySelector("[data-keyhelp-open]")?.addEventListener("click", () => help?.showModal());
+</script>
