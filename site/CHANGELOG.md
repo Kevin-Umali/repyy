@@ -4,6 +4,18 @@ All notable changes are documented here. The project follows Semantic Versioning
 
 <!-- prettier-ignore-start -->
 
+## [0.10.0](https://github.com/Kevin-Umali/repyy/compare/v0.9.0...v0.10.0) (2026-12-15)
+
+
+### Features
+
+* redesign the TUI, HTML report and site ([#58](https://github.com/Kevin-Umali/repyy/issues/58)) ([3a3e260](https://github.com/Kevin-Umali/repyy/commit/3a3e260f4a5d7b2eea65d33aa61840d6ac7b2913))
+
+
+### Bug Fixes
+
+* **site:** build from the site directory in Dokploy ([#59](https://github.com/Kevin-Umali/repyy/issues/59)) ([ce44475](https://github.com/Kevin-Umali/repyy/commit/ce444752f8d97e770bfaa414a29cf4a00764a9e2))
+
 ## [0.9.0](https://github.com/Kevin-Umali/repyy/compare/v0.8.0...v0.9.0) (2026-12-06)
 
 
