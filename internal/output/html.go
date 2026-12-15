@@ -50,6 +50,9 @@ type htmlRepoView struct {
 	Files                                 []htmlFileView
 	RepositoryURL, Revision               string
 	Isolation                             *model.IsolationInfo
+	Ticks                                 []string
+	Flagged, Skipped                      int
+	HitSeverity                           string
 }
 
 type htmlFindingView struct {
@@ -99,8 +102,8 @@ func htmlOut(w io.Writer, report model.Report) error {
 		repoView := htmlRepoView{
 			ScanMode:          "unknown (not recorded)",
 			Target:            displayText(repo.Target),
-			Verdict:           displayText(repo.DecisionStatus()),
-			VerdictClass:      strings.ToLower(strings.ReplaceAll(repo.Verdict, " ", "-")),
+			Verdict:           sentenceCase(displayText(repo.DecisionStatus())),
+			VerdictClass:      strings.ToLower(strings.ReplaceAll(repo.DecisionStatus(), " ", "-")),
 			Reason:            htmlVerdictReason(repo),
 			FilesScanned:      repo.Coverage.FilesScanned,
 			BytesScanned:      formatHTMLBytes(repo.Coverage.BytesScanned),
@@ -124,6 +127,13 @@ func htmlOut(w io.Writer, report model.Report) error {
 				FetchNetwork: displayText(repo.Isolation.FetchNetwork),
 				ScanNetwork:  displayText(repo.Isolation.ScanNetwork),
 			}
+		}
+		repoView.Flagged, repoView.Skipped = FlaggedFiles(repo.Findings), len(repo.Coverage.Skipped)
+		if top, ok := TopSeverity(repo.Findings); ok {
+			repoView.HitSeverity = string(top)
+		}
+		for _, tick := range CoverageTicks(64, repo.Coverage.FilesScanned, repoView.Flagged, repoView.Skipped) {
+			repoView.Ticks = append(repoView.Ticks, [...]string{"read", "hit", "skip"}[tick])
 		}
 		repoView.Coverage.Warnings = append([]string(nil), repo.Coverage.Warnings...)
 		repoView.Coverage.Skipped = append([]string(nil), repo.Coverage.Skipped...)
@@ -214,6 +224,14 @@ func htmlOut(w io.Writer, report model.Report) error {
 		return err
 	}
 	return tmpl.Execute(w, view)
+}
+
+func sentenceCase(value string) string {
+	if value == "" {
+		return value
+	}
+	runes := []rune(strings.ToLower(value))
+	return strings.ToUpper(string(runes[:1])) + string(runes[1:])
 }
 
 func sortedKeys(values map[string]bool) []string {
