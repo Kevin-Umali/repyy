@@ -278,6 +278,7 @@ jobs:
         with:
           name: benchmark-${{ inputs.source_ref || github.sha }}
           path: ${{ runner.temp }}/benchmark
+          retention-days: 7
           if-no-files-found: ignore
 
   build-macos:
@@ -318,6 +319,8 @@ jobs:
         if: steps.affected.outputs.run == 'true'
       - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         if: steps.affected.outputs.run == 'true'
+        env:
+          DOCKER_BUILD_RECORD_RETENTION_DAYS: "7"
         with:
           context: .
           file: Dockerfile.sandbox

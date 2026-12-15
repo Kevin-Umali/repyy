@@ -105,4 +105,4 @@ jobs:
           path: |
             ${{ runner.temp }}/fuzz-logs
             internal/**/testdata/fuzz/**
-          retention-days: 14
+          retention-days: 7

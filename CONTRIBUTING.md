@@ -156,7 +156,14 @@ Read the run summary before retrying.
 The workflow finds the merged PR even after later pushes to `main`. It checks the original
 commit and selects the newest retained build for that version from the main Release workflow.
 If the first build stopped before saving files, **resume** starts the build.
-Checkpoints expire after 90 days. Recovery refuses to rebuild published releases or
+The daily cleanup removes a checkpoint once both publication and the successful
+Release run are at least seven days old. Failed runs keep their checkpoints for up
+to 90 days from upload. Retry package failures while the checkpoint is available.
+Open **Actions → Release artifact retention** and leave `dry_run` checked to preview
+cleanup. CI reports and Docker build records expire after seven days. Published
+downloads are separate and stay available.
+
+Recovery refuses to rebuild published releases or
 nonempty drafts without a checkpoint. Inspect conflicting drafts or hashes before retrying.
 Keep the pending label until publication succeeds.
 
