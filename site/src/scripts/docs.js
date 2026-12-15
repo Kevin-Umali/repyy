@@ -1,15 +1,6 @@
-const docsSearch = document.querySelector("#docs-search");
+const docsMain = document.querySelector(".docs-main");
 
-if (docsSearch) {
-  document.addEventListener("keydown", (event) => {
-    const target = event.target;
-    const editing = target instanceof HTMLElement && (target.closest("input, textarea, select") || target.isContentEditable);
-    if (event.key === "/" && !editing && !event.altKey && !event.ctrlKey && !event.metaKey) {
-      event.preventDefault();
-      docsSearch.focus();
-    }
-  });
-
+if (docsMain) {
   const links = [...document.querySelectorAll('.docs-toc-links a[href^="#"]')];
   const sections = [...new Set(links.map((link) => document.getElementById(link.hash.slice(1))).filter(Boolean))];
   const tocNav = document.querySelector(".docs-toc nav");
@@ -72,6 +63,6 @@ if (docsSearch) {
   window.addEventListener("resize", scheduleCurrent);
   window.addEventListener("hashchange", scheduleCurrent);
   window.addEventListener("pageshow", scheduleCurrent);
-  new ResizeObserver(scheduleCurrent).observe(document.querySelector(".docs-main"));
+  new ResizeObserver(scheduleCurrent).observe(docsMain);
   updateCurrent();
 }

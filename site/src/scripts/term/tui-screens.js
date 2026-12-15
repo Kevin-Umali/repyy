@@ -57,18 +57,52 @@ export const scenarios = {
 
 const LIMITATION = "Repyy performs static analysis. A result with no relevant findings does not prove that the repository is safe.";
 
-const TAGS = "abmsprylgdw";
+const TAGS = "abmsrylgdh";
 const MARKUP = new RegExp(`\\{([${TAGS}]):([^}]*)\\}`, "g");
 const strip = (line) => line.replace(MARKUP, "$2");
 const pad = (line, width) => line + " ".repeat(Math.max(0, width - strip(line).length));
 const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+
+// The TUI centres a body two columns in from each edge; rules run edge to edge
+// with a cross mark just outside the body, so the replay does the same.
+const LEFT = 2;
+const WIDTH = COLS - LEFT * 2;
+const margin = " ".repeat(LEFT);
+const rail = () => {
+  const line = Array(COLS).fill("─");
+  line[LEFT - 1] = "┼";
+  line[LEFT + WIDTH] = "┼";
+  return line;
+};
+const raw = (line) => ({ raw: line });
+const rule = () => raw(`{h:${rail().join("")}}`);
+
+const tabRule = (tabs) => {
+  const line = rail();
+  const used = LEFT + 1 + strip(tabs).length + 2;
+  return raw(`{h:${line.slice(0, LEFT).join("")}} ${tabs}  {h:${line.slice(used).join("")}}`);
+};
+
+const labeledRule = (start, end = "") => {
+  const line = rail();
+  const from = LEFT + 1;
+  const startW = strip(start).length;
+  const endW = strip(end).length;
+  const mid = from + startW + 2;
+  if (!endW) return raw(`{h:${line.slice(0, from).join("")}} ${start} {h:${line.slice(mid).join("")}}`);
+  const to = LEFT + WIDTH - 1 - endW;
+  return raw(`{h:${line.slice(0, from).join("")}} ${start} {h:${line.slice(mid, to - 1).join("")}} ${end} {h:${line.slice(to + endW + 1).join("")}}`);
+};
+
+const label = (text) => `{a:■} {m:${text.toUpperCase()}}`;
 
 const HUE = { critical: "r", high: "a", medium: "y", low: "l" };
 const BADGE = { critical: "CRIT", high: "HIGH", medium: "MED", low: "LOW" };
 const sev = (s) => `{${HUE[s]}:${s}}`;
 const badge = (s) => `{${HUE[s]}:${BADGE[s].padEnd(5)}}`;
 
-const statusPill = (status) => (status === "SCAN INCOMPLETE" ? `{w: ${status} }` : `{p: ${status} }`);
+const sentence = (text) => text[0] + text.slice(1).toLowerCase();
+const status = (s) => `{${s === "SCAN INCOMPLETE" ? "y" : "a"}:■ ${sentence(s)}}`;
 
 const counts = (findings) =>
   ["critical", "high", "medium", "low"]
@@ -77,34 +111,59 @@ const counts = (findings) =>
     .map(([level, n]) => `${sev(level)}{m: ${n}}`)
     .join("{m: · }");
 
-const header = (section, { tab = 1, scenario = "sample" } = {}) => {
-  const title = `{a:r/}  {b:repyy}  {d:/}  {m:${section}}`;
-  if (!tab) return [title, `{d:${"─".repeat(COLS)}}`, ""];
-  const s = scenarios[scenario];
-  const right = `{m:${s.target}}  ${statusPill(s.status)}`;
-  const tabs = ["1 Findings", "2 Repositories", "3 Coverage"].map((t, i) => (i + 1 === tab ? `{a:● ${t}}` : `{m:${t}}`)).join("  ");
-  return [pad(title, COLS - strip(right).length) + right, `${tabs}  {d:${"─".repeat(COLS - strip(tabs).length - 2)}}`, ""];
+const flaggedFiles = (findings) => new Set(findings.map((f) => f.at.split(":")[0]).filter((p) => p && p !== ".")).size;
+const topHue = (findings) => HUE[["critical", "high", "medium", "low"].find((level) => findings.some((f) => f.severity === level)) ?? "high"];
+
+// Mirrors ticks() in internal/tui/theme.go: one tick per file up to 64, flagged
+// files spread evenly in the severity colour, skipped areas as dashed gaps.
+const ticks = (read, hits, skipped, hue) => {
+  const total = read + skipped;
+  const n = Math.min(WIDTH, 64, total);
+  const share = (part) => (part ? Math.max(1, Math.floor((part * n) / total)) : 0);
+  const gaps = Math.min(share(skipped), n - 1);
+  const solid = n - gaps;
+  const marked = Math.min(share(hits), solid);
+  const flagged = new Set(Array.from({ length: marked }, (_, k) => Math.floor(((2 * k + 1) * solid) / (2 * marked))));
+  let out = "";
+  for (let i = 0; i < solid; i++) out += flagged.has(i) ? `{${hue}:▍}` : "{m:▏}";
+  return out + (gaps ? `{h:${"╌".repeat(gaps)}}` : "");
 };
 
-const footer = (keys, { mode = "REVIEW", position = "" } = {}) => {
-  const left = `{p: ${mode} }`;
-  return [position ? pad(left, COLS - position.length) + `{m:${position}}` : left, keys.map(([k, v]) => `{b:${k}} ${v}`).join(" {m:•} ")];
+const header = (section, { tab = 1, scenario = "sample" } = {}) => {
+  const title = `{a:r/}  {b:repyy}  {d:/}  {m:${section}}`;
+  if (!tab) return [title, rule(), ""];
+  const s = scenarios[scenario];
+  const right = `{m:${s.target}}  ${status(s.status)}`;
+  const tabs = ["1 Findings", "2 Repositories", "3 Coverage"].map((t, i) => (i + 1 === tab ? `{a:■ ${t}}` : `{m:${t}}`)).join("  ");
+  return [pad(title, WIDTH - strip(right).length) + right, tabRule(tabs), ""];
 };
+
+// Like the bubbles help bar: keys that do not fit are dropped and marked with an ellipsis.
+const helpLine = (keys) => {
+  const items = keys.map(([k, v]) => `{b:${k}} {m:${v}}`);
+  for (let n = items.length; n > 0; n--) {
+    const line = items.slice(0, n).join(" {h:•} ") + (n < items.length ? " {m:…}" : "");
+    if (strip(line).length <= WIDTH) return line;
+  }
+  return "";
+};
+
+const footer = (keys, { mode = "REVIEW", position = "" } = {}) => [labeledRule(label(mode), position && `{m:${position}}`).raw, margin + helpLine(keys)];
 
 const frame = (body, keys, opts) => {
   const rows = body.slice(0, ROWS - 2);
   while (rows.length < ROWS - 2) rows.push("");
-  return [...rows, ...footer(keys, opts)];
+  return [...rows.map((line) => (typeof line === "object" ? line.raw : margin + line)), ...footer(keys, opts)];
 };
 
 const dialog = (base, title, lines, width = 68) => {
   const inner = width - 6;
   const box = [
-    `{a:╭${"─".repeat(width - 2)}╮}`,
-    `{a:│}${" ".repeat(width - 2)}{a:│}`,
-    ...[`{a:${title}}`, "", ...lines].map((l) => `{a:│}  ${pad(l, inner)}  {a:│}`),
-    `{a:│}${" ".repeat(width - 2)}{a:│}`,
-    `{a:╰${"─".repeat(width - 2)}╯}`,
+    `{h:┌${"─".repeat(width - 2)}┐}`,
+    `{h:│}${" ".repeat(width - 2)}{h:│}`,
+    ...[label(title), "", ...lines].map((l) => `{h:│}  ${pad(l, inner)}  {h:│}`),
+    `{h:│}${" ".repeat(width - 2)}{h:│}`,
+    `{h:└${"─".repeat(width - 2)}┘}`,
   ];
   const x = Math.floor((COLS - width) / 2);
   const y = Math.max(3, Math.floor((ROWS - box.length) / 2));
@@ -154,7 +213,7 @@ export function review(selected = 0, { notice = "", scenario = "sample" } = {}) 
   s.findings.forEach((f, i) => {
     const marker = i === selected ? "{a:▍} " : "  ";
     body.push(`${marker}${badge(f.severity)}${i === selected ? `{b:${f.title}}` : f.title}`);
-    body.push(`       {m:${f.at}}{d: · ${f.rule}}`);
+    body.push(`       {m:${f.at} · ${f.rule}}`);
   });
   return frame(
     body,
@@ -182,11 +241,11 @@ export function detail(selected = 0, { scenario = "sample" } = {}) {
     `{b:${f.title}}`,
     `{a:${f.at}}`,
     "",
-    "{d:RECOMMENDED ACTION}",
-    ...wrap(f.action, COLS),
+    label("recommended action"),
+    ...wrap(f.action, WIDTH),
   ];
-  if (f.evidence) body.push("", "{d:EVIDENCE}", `{${HUE[f.severity]}:┃} ${f.evidence}`);
-  body.push("", "{d:DETECTION}", `${f.rule} · ${f.category} · review`);
+  if (f.evidence) body.push("", label("evidence"), `{${HUE[f.severity]}:│} ${f.evidence}`);
+  body.push("", label("detection"), `${f.rule} · ${f.category} · review`);
   return frame(
     body,
     [
@@ -214,8 +273,8 @@ export function handoff({ scenario = "sample" } = {}) {
     `## Findings (${s.findings.length})`,
     "",
     ...s.findings.flatMap((f, i) => [
-      ...wrap(`${i + 1}. **${f.severity}** \`${f.rule}\` ${f.title} at \`${f.at}\` (${f.confidence} confidence)`, COLS),
-      ...(f.action ? wrap(f.action, COLS - 9).map((l, j) => (j ? "         " : "   Next: ") + l) : []),
+      ...wrap(`${i + 1}. **${f.severity}** \`${f.rule}\` ${f.title} at \`${f.at}\` (${f.confidence} confidence)`, WIDTH),
+      ...(f.action ? wrap(f.action, WIDTH - 9).map((l, j) => (j ? "         " : "   Next: ") + l) : []),
     ]),
   ];
   return frame(body, [
@@ -229,16 +288,22 @@ export function handoff({ scenario = "sample" } = {}) {
 
 export function coverage({ scenario = "sample" } = {}) {
   const s = scenarios[scenario];
-  const state = s.complete ? "{g:● complete coverage}" : "{y:◐ partial coverage}";
+  const state = s.complete ? "{g:■ complete coverage}" : "{y:■ partial coverage}";
+  const flagged = flaggedFiles(s.findings);
+  const hue = topHue(s.findings);
   const body = [
     ...header("Coverage", { tab: 3, scenario }),
     `{b:${s.target}}`,
-    statusPill(s.status),
+    status(s.status),
     "",
     `${state}{m: · ${s.files} files · ${(s.bytes / 1048576).toFixed(1)} MB · ${s.elapsed} · host scan}`,
+    "",
+    label("what was read"),
+    ticks(s.files, flagged, s.skipped.length, hue),
+    `{m:▏ ${s.files} read}   {${hue}:▍}{m: ${flagged} with findings}   {h:╌}{m: ${s.skipped.length} skipped}`,
   ];
-  if (s.skipped.length) body.push("", "{d:SKIPPED AREAS}", ...s.skipped.map((x) => `• ${x}`));
-  body.push("", ...wrap(LIMITATION, COLS - 4).map((l) => `{m:${l}}`));
+  if (s.skipped.length) body.push("", label("skipped areas"), ...s.skipped.map((x) => `• ${x}`));
+  body.push("", ...wrap(LIMITATION, WIDTH).map((l) => `{m:${l}}`));
   return frame(body, [
     ["e", "export"],
     ["↑↓", "scroll"],

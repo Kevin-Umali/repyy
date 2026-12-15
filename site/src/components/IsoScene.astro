@@ -1,0 +1,44 @@
+---
+import { FILES } from "../scripts/iso-scene.js";
+import "../styles/iso-scene.css";
+---
+
+<figure class="iso" data-iso>
+  <canvas data-iso-canvas aria-hidden="true"></canvas>
+  <svg class="iso-leaders" data-iso-leaders aria-hidden="true">
+    <path data-leader="PKG-002"></path>
+    <path data-leader="OBFS-003"></path>
+  </svg>
+  <div class="iso-tags" aria-hidden="true">
+    {FILES.map((f) => <span class="iso-tag" data-iso-tag={f.name}>{f.name}</span>)}
+  </div>
+
+  <div class="iso-panel" aria-hidden="true">
+    <p class="iso-panel-head"><span>Findings</span><span>take-home/</span></p>
+    <ul>
+      <li data-iso-finding="PKG-002"><i></i><b>High</b><span>PKG-002</span><small>package.json:9</small></li>
+      <li data-iso-finding="OBFS-003"><i></i><b>Medium</b><span>OBFS-003</span><small>src/setup.js:48</small></li>
+    </ul>
+  </div>
+
+  <div class="iso-callout" aria-hidden="true">
+    <b>0</b>
+    <span>commands run</span>
+    <small><span data-iso-count>214</span> of 214 files read</small>
+  </div>
+
+  <figcaption>
+    <span class="visually-hidden">
+      Illustration of a scan. A beam passes over the files of a repository called take-home. Repyy reads 214 files and runs none of them. It flags
+      package.json at line 9 with PKG-002, high severity, and src/setup.js at line 48 with OBFS-003, medium severity.
+    </span>
+    <button type="button" class="iso-pause" aria-pressed="false" data-iso-pause>Pause</button>
+  </figcaption>
+</figure>
+
+<script>
+  import { mountIsoScene } from "../scripts/iso-scene.js";
+
+  const root = document.querySelector<HTMLElement>("[data-iso]");
+  if (root) mountIsoScene(root);
+</script>

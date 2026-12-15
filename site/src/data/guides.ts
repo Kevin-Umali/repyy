@@ -26,11 +26,15 @@ export const guides = [
       },
       {
         id: "getting-started",
-        label: "Run your first scan",
+        label: "Start here",
+      },
+      {
+        id: "guides",
+        label: "Browse the guides",
       },
       {
         id: "choose-your-path",
-        label: "Next steps",
+        label: "Common tasks",
       },
     ],
   },

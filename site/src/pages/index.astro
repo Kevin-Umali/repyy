@@ -1,26 +1,40 @@
 ---
 import BaseLayout from "../layouts/BaseLayout.astro";
-import Brand from "../components/Brand.astro";
-import StatusLine from "../components/StatusLine.astro";
-import TermStage from "../components/TermStage.astro";
-import { evidence, faq, formats, installs, limits, matrix, tree } from "../data/landing";
+import ScanStage from "../components/ScanStage.astro";
+import IsoScene from "../components/IsoScene.astro";
+import SiteFooter from "../components/SiteFooter.astro";
+import SiteHeader from "../components/SiteHeader.astro";
+import { evidence, faq, formats, installs, limits, tree } from "../data/landing";
 import { release } from "../data/site";
 import "../styles/landing.css";
 
 const title = "repyy · scan a repository before you run it";
 const description = "A CLI that statically scans an unfamiliar repository before you install dependencies, start it, or open it in your IDE.";
 
-const sections = [
-  { id: "top", label: "Overview" },
-  { id: "replay", label: "Replay" },
-  { id: "surfaces", label: "Surfaces" },
-  { id: "formats", label: "Formats" },
-  { id: "limits", label: "Limits" },
-  { id: "trust", label: "Trust" },
-  { id: "help", label: "Help" },
+const glyphs: Record<string, string[]> = {
+  R: ["11110", "10001", "10001", "11110", "10100", "10010", "10001"],
+  E: ["11111", "10000", "10000", "11110", "10000", "10000", "11111"],
+  P: ["11110", "10001", "10001", "11110", "10000", "10000", "10000"],
+  Y: ["10001", "10001", "01010", "00100", "00100", "00100", "00100"],
+};
+const wordmark = glyphs.R.map((_, y) => [..."REPYY"].flatMap((ch, i) => [...(i ? [false] : []), ...[...glyphs[ch][y]].map((bit) => bit === "1")]));
+
+const coverage = { read: 212, findings: 2, skipped: 2 };
+const TICKS = 64;
+const skipped = [
+  { at: 0.81, file: "fixtures/model.bin", why: "81 MiB, over --max-file-size" },
+  { at: 0.95, file: "vendor/sdk.zip", why: "nested past archive depth 3" },
 ];
-const n = (id: string) => String(sections.findIndex((s) => s.id === id) + 1).padStart(2, "0");
-const status = (id: string) => `${sections.findIndex((s) => s.id === id) + 1} ${sections.find((s) => s.id === id)?.label}`;
+const ticks = Array.from({ length: TICKS }, (_, i) => {
+  if (skipped.some((s) => Math.round(s.at * (TICKS - 1)) === i)) return "skip";
+  if (i === 6 || i === 41) return "hit";
+  return "read";
+});
+const plotted = [
+  { id: "PKG-002", sev: "high", conf: "med", tone: "hit" },
+  { id: "PKG-001", sev: "med", conf: "med", tone: "on" },
+  { id: "REPO-002", sev: "low", conf: "high", tone: "on" },
+];
 
 const md = (s: string) =>
   s
@@ -30,234 +44,280 @@ const md = (s: string) =>
 ---
 
 <BaseLayout {title} {description} rootClass="landing-root" bodyClass="landing-page">
-  <header class="tabbar" slot="header">
-    <a class="skip" href="#main">Skip to content</a>
-    <nav aria-label="Primary">
-      <Brand href="/" />
-      <span class="t-m sep" aria-hidden="true">/</span>
-      <ol class="tabs">
-        {
-          sections.map((s, i) => (
-            <li>
-              <a href={`#${s.id}`} data-section-link={s.id}>
-                <span class="dot" aria-hidden="true">
-                  ●
-                </span>{" "}
-                {i + 1} {s.label}
-              </a>
-            </li>
-          ))
-        }
-      </ol>
-      <div class="ext">
-        <a href="/docs/">docs</a>
-        <a href="https://github.com/Kevin-Umali/repyy">github ↗</a>
-      </div>
-    </nav>
-  </header>
+  <SiteHeader slot="header" skipTo="#main" skipLabel="Skip to content" />
 
   <main id="main">
-    <section class="hero" id="top" aria-labelledby="hero-title" data-section data-status-label={status("top")}>
-      <div class="hero-meta">
-        <span>repository preflight</span>
-        <span>{release.version}</span>
-        <span>MIT</span>
-        <span>written in Go</span>
-        <span class="t-a">static · nothing in the target runs</span>
-      </div>
-      <pre class="wordmark" aria-hidden="true" data-wordmark></pre>
-      <div class="hero-row">
-        <div>
-          <h1 id="hero-title"><span class="t-a" aria-hidden="true">›</span> Scan the repo before you run it.</h1>
-          <p class="lede">
-            repyy reads an unfamiliar checkout for install hooks, encoded payloads, credentials and editor tasks, then shows each finding with its source location
-            and how much of the repo it covered.
-          </p>
-        </div>
+    <section class="hero" aria-labelledby="hero-title">
+      <div class="hero-copy">
+        <p class="hero-news"><a href={release.notes}><b>{release.version}</b> A private cache for repeat scans</a></p>
+        <h1 id="hero-title">Know what a repository does before you run it.</h1>
+        <p class="lede">
+          Repyy reads a checkout without executing anything. It flags install hooks, encoded payloads, credentials and editor tasks, each with the line that
+          raised it.
+        </p>
 
         <div class="install" data-tabs>
-          <div class="install-head">
-            <span class="t-m">install with</span>
-            <div class="install-tabs" role="tablist" aria-label="Install with">
-              {
-                installs.map((item, i) => (
-                  <button
-                    type="button"
-                    class="kbtn"
-                    role="tab"
-                    id={`tab-${item.id}`}
-                    aria-selected={i === 0 ? "true" : "false"}
-                    aria-controls="install-cmd"
-                    data-value={item.command}
-                  >
-                    {item.id}
-                  </button>
-                ))
-              }
-            </div>
+          <div class="install-tabs" role="tablist" aria-label="Install with">
+            {
+              installs.map((item, i) => (
+                <button type="button" role="tab" id={`tab-${item.id}`} aria-selected={i === 0 ? "true" : "false"} aria-controls="install-cmd" data-value={item.command}>
+                  {item.label}
+                </button>
+              ))
+            }
           </div>
           <div class="install-cmd" id="install-cmd" role="tabpanel" aria-labelledby="tab-brew">
-            <code><span class="t-a">$</span> <span data-output>{installs[0].command}</span></code>
-            <button type="button" class="kbtn primary" data-copy aria-label="Copy install command"><kbd class="t-a">i</kbd> <span data-copy-label>copy</span></button>
+            <code><span class="t-a" aria-hidden="true">$</span> <span data-output>{installs[0].command}</span></code>
+            <button type="button" class="kbtn primary" data-copy aria-label="Copy the install command"><span data-copy-label>Copy</span></button>
           </div>
-          <p class="then"><span class="t-m">then</span> <code>repyy scan ./take-home --format tui</code></p>
         </div>
+
+        <p class="hero-links">
+          <a class="link-arrow" href="/docs/">Read the docs</a>
+          <a class="link-arrow" href="/demo/sample/sample.html">Open a sample report</a>
+        </p>
+      </div>
+
+      <div class="hero-stage">
+        <IsoScene />
       </div>
     </section>
 
-    <div class="replay" data-section id="replay" data-status-label={status("replay")}>
-      <TermStage flow="tour" number={n("replay")} caption="A replay of repyy scan with the tui format: the scan runs, three findings appear with a recommended action, and the report is exported as HTML." />
-    </div>
+    <section class="band demo" id="demo" aria-labelledby="demo-title">
+      <header class="band-row">
+        <div>
+          <p class="eyebrow">The review screen</p>
+          <h2 id="demo-title">Every finding comes with the line that raised it.</h2>
+        </div>
+        <p>This is the real terminal review. It plays on its own until you click a finding or press an arrow key.</p>
+      </header>
+      <div class="demo-stage">
+        <span class="pixel" style="--x: 0; --y: 0" aria-hidden="true"></span>
+        <span class="pixel" style="--x: 1; --y: 1" aria-hidden="true"></span>
+        <span class="pixel" style="--x: 3; --y: 0" aria-hidden="true"></span>
+        <span class="pixel end" style="--x: 0; --y: 0" aria-hidden="true"></span>
+        <span class="pixel end" style="--x: 0; --y: 1" aria-hidden="true"></span>
+        <span class="pixel end" style="--x: 2; --y: 0" aria-hidden="true"></span>
+        <ScanStage />
+      </div>
+    </section>
 
-    <div class="grid">
-      <section class="pane pane-surfaces" id="surfaces" aria-labelledby="surfaces-title" data-section data-status-label={status("surfaces")}>
-        <h2 class="pane-label" id="surfaces-title"><span class="t-a">{n("surfaces")}</span> surfaces <span class="t-m">· what it reads</span></h2>
-        <p class="pane-lede">The files that run on install, on commit, in CI and in your editor, not just <code>src/</code>.</p>
+    <section class="band surfaces" id="surfaces" aria-labelledby="surfaces-title">
+      <div class="band-copy">
+        <p class="eyebrow">What it reads</p>
+        <h2 id="surfaces-title">The files that run without asking.</h2>
+        <p>
+          Install scripts, git hooks, CI workflows, editor tasks and agent instructions all run before you have read a line of <code>src/</code>. Repyy reads
+          them first.
+        </p>
+        <div class="stat">
+          <b>{tree.length}</b>
+          <span>places code can run before you open <code>src/</code></span>
+        </div>
+        <p><a class="link-arrow" href="/coverage/">See detection coverage</a></p>
+      </div>
+      <div class="surfaces-side">
         <div class="tree" data-tree>
           <p class="tree-head"><b>take-home/</b> <span class="t-m" data-tree-count aria-live="off"></span></p>
           <div class="tree-body">
             <span class="tree-cursor" data-tree-cursor aria-hidden="true"></span>
             <ul>
-            {
-              tree.map(({ path, note, finding, hitByDefault }) => (
-                <li data-row data-hit={hitByDefault ? "" : undefined} data-state="read">
-                  <span class="path">{path}</span>
-                  <span class="note note-check">
-                    <span class="mark" aria-hidden="true">✓</span> {note}
-                  </span>
-                  <span class="note note-hit">
-                    <span class="mark" aria-hidden="true">●</span> {finding}
-                  </span>
-                </li>
-              ))
-            }
+              {
+                tree.map(({ path, note, finding, hitByDefault }) => (
+                  <li data-row data-hit={hitByDefault ? "" : undefined} data-state="read">
+                    <span class="path">{path}</span>
+                    <span class="note note-check">{note}</span>
+                    <span class="note note-hit">
+                      <span class="mark" aria-hidden="true">●</span> {finding}
+                    </span>
+                  </li>
+                ))
+              }
             </ul>
           </div>
         </div>
-      </section>
+        <p class="hint">Hover a file to see the finding it would raise.</p>
+      </div>
+    </section>
 
-      <section class="pane pane-model" aria-labelledby="model-title">
-        <h2 class="pane-label" id="model-title"><span class="t-a">{n("surfaces")}</span> severity ≠ confidence</h2>
-        <p class="pane-lede">Each finding sits on both axes, so a weak signal is never presented as proof.</p>
-        <pre class="matrix" aria-describedby="matrix-desc" set:html={matrix} />
-        <ul class="legend" id="matrix-desc">
-          <li><span class="t-a">●</span> PKG-002 · non-registry source</li>
-          <li><b>●</b> PKG-001 · lifecycle script</li>
-          <li><b>●</b> REPO-002 · no license</li>
-        </ul>
-        <p class="pane-foot">Credential-shaped values are redacted in every format. A timeout or read error marks the scan <code class="t-a">SCAN INCOMPLETE</code>.</p>
-      </section>
+    <section class="band formats-band" id="formats" aria-labelledby="formats-title">
+      <header class="band-row">
+        <div>
+          <p class="eyebrow">Report formats</p>
+          <h2 id="formats-title">One scan, four ways to read it.</h2>
+        </div>
+        <p>Run the scan once. Read it in the terminal, hand it to an agent, upload it to code scanning, or keep it as a file.</p>
+      </header>
 
-      <section class="pane pane-formats" id="formats" aria-labelledby="formats-title" data-section data-status-label={status("formats")}>
-        <h2 class="pane-label" id="formats-title"><span class="t-a">{n("formats")}</span> formats <span class="t-m">· one scan, four outputs</span></h2>
-        <div class="formats" data-tabs>
-          <div class="format-tabs" role="tablist" aria-label="Report format">
-            {
-              formats.map((f, i) => (
-                <button type="button" class="kbtn" role="tab" id={`fmt-${f.id}`} aria-selected={i === 0 ? "true" : "false"} aria-controls={`panel-${f.id}`}>
-                  --format {f.id} <small>{f.use}</small>
-                </button>
-              ))
-            }
-          </div>
+      <div class="fanout">
+        <div class="fanout-source">
+          <p class="fanout-label">One scan</p>
+          <code><span class="t-a">$</span> repyy scan ./take-home</code>
+          <dl>
+            <div><dt>files</dt><dd>214</dd></div>
+            <div><dt>findings</dt><dd>2</dd></div>
+            <div><dt>coverage</dt><dd>complete</dd></div>
+          </dl>
+        </div>
+        <svg class="fanout-lines" viewBox="0 0 100 400" preserveAspectRatio="none" aria-hidden="true">
+          <path d="M0 200 C 50 200, 50 50, 100 50"></path>
+          <path d="M0 200 C 50 200, 50 150, 100 150"></path>
+          <path d="M0 200 C 50 200, 50 250, 100 250"></path>
+          <path d="M0 200 C 50 200, 50 350, 100 350"></path>
+        </svg>
+        <ol class="fanout-outputs">
           {
-            formats.map((f, i) => (
-              <div class="format-panel" role="tabpanel" id={`panel-${f.id}`} aria-labelledby={`fmt-${f.id}`} hidden={i !== 0}>
-                <pre set:html={`<span class="t-a">$</span> ${f.command}\n\n${md(f.preview)}`} />
-              </div>
+            formats.map((f) => (
+              <li>
+                <div class="fanout-meta">
+                  <code>--format {f.id}</code>
+                  <span>{f.use}</span>
+                </div>
+                <pre tabindex="0" aria-label={`${f.id} output preview`} set:html={md(f.preview)} />
+              </li>
+            ))
+          }
+        </ol>
+      </div>
+    </section>
+
+    <section class="band limits" id="limits" aria-labelledby="limits-title">
+      <header class="band-row">
+        <div>
+          <p class="eyebrow">Limits and trust</p>
+          <h2 id="limits-title">It tells you where it stopped.</h2>
+        </div>
+        <p>A static scan can miss things. Repyy shows what it read, what it skipped and how sure it is, and you can check the tool itself.</p>
+      </header>
+
+      <figure class="receipt">
+        <div class="receipt-head">
+          <code><span class="t-a">$</span> repyy scan ./take-home</code>
+          <span class="receipt-status">Scan incomplete · exit 2</span>
+        </div>
+        <div class="ticks" aria-hidden="true">
+          {ticks.map((t) => <i data-t={t} />)}
+        </div>
+        <div class="receipt-notes">
+          {
+            skipped.map((s) => (
+              <p style={`--at: ${s.at}`}>
+                <b>{s.file}</b> {s.why}
+              </p>
             ))
           }
         </div>
-      </section>
+        <figcaption>
+          <span><i data-t="read"></i>{coverage.read} read</span>
+          <span><i data-t="hit"></i>{coverage.findings} findings</span>
+          <span><i data-t="skip"></i>{coverage.skipped} skipped</span>
+          <span class="receipt-rule">An incomplete scan stays unresolved, even with no findings.</span>
+        </figcaption>
+      </figure>
 
-      <section class="pane pane-limits" id="limits" aria-labelledby="limits-title" data-section data-status-label={status("limits")}>
-        <h2 class="pane-label" id="limits-title"><span class="t-a">{n("limits")}</span> limits <span class="t-m">· every scan has a boundary</span></h2>
-        <table class="flags">
-          <thead>
-            <tr><th scope="col">flag</th><th scope="col">default</th><th scope="col">scope</th></tr>
-          </thead>
-          <tbody>
+      <div class="limits-grid">
+        <article>
+          <h3>Severity is not confidence</h3>
+          <p>Each finding sits on both axes, so a weak signal is never presented as proof.</p>
+          <div class="axes" role="img" aria-label="PKG-002 is high severity with medium confidence. PKG-001 is medium severity with medium confidence. REPO-002 is low severity with high confidence.">
+            <span class="axis-y">severity</span>
+            <span class="axis-x">confidence</span>
+            <div class="plane">
+              {
+                ["high", "med", "low"].map((sev) =>
+                  ["low", "med", "high"].map((conf) => {
+                    const hit = plotted.find((p) => p.sev === sev && p.conf === conf);
+                    return <span class={hit ? `cell ${hit.tone}` : "cell"}>{hit && <b>{hit.id}</b>}</span>;
+                  }),
+                )
+              }
+            </div>
+            <span class="ticks-y" aria-hidden="true"><span>high</span><span>med</span><span>low</span></span>
+            <span class="ticks-x" aria-hidden="true"><span>low</span><span>med</span><span>high</span></span>
+          </div>
+        </article>
+        <article>
+          <h3>Limits you set</h3>
+          <p>Hitting any of them marks the scan incomplete instead of passing quietly.</p>
+          <dl class="limit-list">
             {
               limits.map(([flag, value, scope]) => (
-                <tr>
-                  <td>
+                <div>
+                  <dt>
                     <code>{flag}</code>
-                  </td>
-                  <td>{value}</td>
-                  <td>{scope}</td>
-                </tr>
+                  </dt>
+                  <dd>
+                    <b>{value}</b> {scope}
+                  </dd>
+                </div>
               ))
             }
-          </tbody>
-        </table>
-        <p class="pane-foot">Limits on work, not detection guarantees. <a href="/coverage/">coverage →</a></p>
-      </section>
+          </dl>
+          <p><a class="link-arrow" href="/coverage/#limits">Scan limits</a></p>
+        </article>
+      </div>
 
-      <section class="pane pane-trust" id="trust" aria-labelledby="trust-title" data-section data-status-label={status("trust")}>
-        <h2 class="pane-label" id="trust-title"><span class="t-a">{n("trust")}</span> trust <span class="t-m">· check the tool too</span></h2>
-        <ul class="checks">
+      <div class="evidence" id="trust">
+        <p class="evidence-title">Check the tool too</p>
+        <ul>
           {
             evidence.map(([done, name, note, href]) => (
               <li class={done === "x" ? "" : "pending"}>
-                <span class="box" aria-hidden="true">
-                  [{done}]
-                </span>
-                {href ? <a href={href}>{name}</a> : <span class="name">{name}</span>}
+                <span class="state">{done === "x" ? "Done" : "Pending"}</span>
+                {href ? <a href={href}>{name}</a> : <b>{name}</b>}
                 <span class="note">{note}</span>
               </li>
             ))
           }
         </ul>
-        <p class="pane-foot">Local scans keep source and reports on your machine. <a href="/trust/">trust and limitations →</a></p>
-      </section>
+      </div>
+    </section>
 
-      <section class="pane pane-faq" id="help" aria-labelledby="faq-title" data-section data-status-label={status("help")}>
-        <h2 class="pane-label" id="faq-title"><span class="t-a">{n("help")}</span> repyy --help <span class="t-m">· before you begin</span></h2>
-        <div class="faq">
-          {
-            faq.map(([q, a]) => (
-              <details>
-                <summary>{q}</summary>
-                <p>{a}</p>
-              </details>
-            ))
-          }
-        </div>
-      </section>
-    </div>
+    <section class="band help" id="help" aria-labelledby="faq-title">
+      <div class="help-head">
+        <p class="eyebrow">Before you begin</p>
+        <h2 id="faq-title">Questions people ask first.</h2>
+        <p><a class="link-arrow" href="/docs/">Browse the docs</a></p>
+      </div>
+      <div class="faq">
+        {
+          faq.map(([q, a]) => (
+            <details>
+              <summary>{q}</summary>
+              <p>{a}</p>
+            </details>
+          ))
+        }
+      </div>
+    </section>
 
-    <section class="end" aria-label="Get started">
-      <p class="end-line"><span class="t-a">~/take-home ❯</span> repyy scan . --format tui<span class="caret" aria-hidden="true"></span></p>
-      <nav class="end-links" aria-label="More">
-        <a href="/installation/">install guide</a>
-        <a href="/verification/">verify a download</a>
-        <a href="/agent-skill/">agent skill</a>
-        <a href="/rules/">rule catalog</a>
-        <a href="/changelog/">changelog</a>
-        <a href="/about/">about</a>
-      </nav>
+    <section class="band end" aria-labelledby="end-title">
+      <p class="eyebrow">Get started</p>
+      <h2 id="end-title">Scan the next repository you clone.</h2>
+      <p>MIT licensed. Local scans keep your source and reports on your machine.</p>
+      <p class="end-actions">
+        <a class="kbtn primary" href="/installation/">Install Repyy</a>
+        <a class="kbtn" href="/docs/">Read the docs</a>
+      </p>
+      <div class="wordmark" aria-hidden="true">
+        {wordmark.map((row, y) => row.map((on) => <i data-on={on ? "" : undefined} data-base={on && y === wordmark.length - 1 ? "" : undefined} />))}
+      </div>
     </section>
   </main>
 
-  <StatusLine
-    mode="REVIEW"
-    where={status("top")}
+  <SiteFooter
     keys={[
-      { key: "1–7", label: "jump to a section" },
-      { key: "i", label: "copy install" },
-      { key: "p", label: "pause replay" },
-      { key: "d", label: "docs" },
+      { key: "i", label: "copy the install command" },
+      { key: "p", label: "pause or replay the demo" },
+      { key: "d", label: "open the docs" },
     ]}
   />
 </BaseLayout>
 
 <script>
-  import { mountWordmark } from "../scripts/term/ascii-wordmark.js";
   import { mountTreeScan } from "../scripts/term/tree-scan.js";
-  import { jumpTo, mountKeys, mountStatus } from "../scripts/term/term-keys.js";
+  import { mountKeys } from "../scripts/term/term-keys.js";
 
-  const wordmark = document.querySelector<HTMLPreElement>("[data-wordmark]");
-  if (wordmark) mountWordmark(wordmark);
   const tree = document.querySelector<HTMLElement>("[data-tree]");
   if (tree) mountTreeScan(tree);
 
@@ -270,18 +330,15 @@ const md = (s: string) =>
   document.querySelectorAll<HTMLElement>("[data-tabs]").forEach((group) => {
     const tabs = [...group.querySelectorAll<HTMLButtonElement>('[role="tab"]')];
     const output = group.querySelector<HTMLElement>("[data-output]");
+    const vertical = group.querySelector('[role="tablist"]')?.getAttribute("aria-orientation") === "vertical";
     const select = (tab: HTMLButtonElement) => {
       tabs.forEach((t) => {
         const on = t === tab;
         t.setAttribute("aria-selected", String(on));
         t.tabIndex = on ? 0 : -1;
-        const panel = document.getElementById(t.getAttribute("aria-controls") ?? "");
-        if (panel && !output && panel.hidden === on) {
-          panel.hidden = !on;
-          if (on) swap(panel);
-        }
+        if (!output) document.getElementById(t.getAttribute("aria-controls") ?? "")?.toggleAttribute("data-active", on);
       });
-      if (output && tab.dataset.value) {
+      if (output && tab.dataset.value && output.textContent !== tab.dataset.value) {
         output.textContent = tab.dataset.value;
         swap(output);
         group.querySelector('[role="tabpanel"]')?.setAttribute("aria-labelledby", tab.id);
@@ -291,8 +348,10 @@ const md = (s: string) =>
       tab.tabIndex = i === 0 ? 0 : -1;
       tab.addEventListener("click", () => select(tab));
       tab.addEventListener("keydown", (e) => {
-        const step = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0;
+        const keys = vertical ? ["ArrowUp", "ArrowDown"] : ["ArrowLeft", "ArrowRight"];
+        const step = e.key === keys[1] ? 1 : e.key === keys[0] ? -1 : 0;
         if (!step) return;
+        e.preventDefault();
         const next = tabs[(i + step + tabs.length) % tabs.length];
         next.focus();
         select(next);
@@ -302,36 +361,28 @@ const md = (s: string) =>
 
   const copyButton = document.querySelector<HTMLButtonElement>("[data-copy]");
   const copyLabel = copyButton?.querySelector("[data-copy-label]");
+  let copyTimer = 0;
   const copyInstall = async () => {
     if (!copyLabel) return;
     const text = document.querySelector("[data-output]")?.textContent ?? "";
+    clearTimeout(copyTimer);
     try {
       await navigator.clipboard.writeText(text);
-      copyLabel.textContent = "copied ✓";
-      swap(copyLabel);
+      copyLabel.textContent = "Copied";
     } catch {
-      copyLabel.textContent = "select + copy";
+      copyLabel.textContent = "Select and copy";
     }
-    setTimeout(() => {
-      copyLabel.textContent = "copy";
+    swap(copyLabel);
+    copyTimer = window.setTimeout(() => {
+      copyLabel.textContent = "Copy";
       swap(copyLabel);
     }, 1600);
   };
   copyButton?.addEventListener("click", copyInstall);
 
-  const sections = [...document.querySelectorAll<HTMLElement>("[data-section]")];
-  mountStatus({
-    sections,
-    links: [...document.querySelectorAll<HTMLAnchorElement>("[data-section-link]")],
-    where: document.querySelector("[data-status-section]"),
-    pos: document.querySelector("[data-status-pos]"),
-  });
-
-  const keymap: Record<string, () => void> = {
+  mountKeys({
     i: copyInstall,
-    p: () => document.querySelector<HTMLButtonElement>("[data-tui-toggle]")?.click(),
+    p: () => document.querySelector<HTMLButtonElement>("[data-scan-toggle]")?.click(),
     d: () => (location.href = "/docs/"),
-  };
-  sections.forEach((section, i) => (keymap[String(i + 1)] = () => jumpTo(section)));
-  mountKeys(keymap);
+  });
 </script>

@@ -1,0 +1,102 @@
+---
+import Brand from "./Brand.astro";
+import { getGuide, guideGroups } from "../data/guides";
+import { siteMetadata } from "../data/site";
+
+interface Props {
+  section?: string;
+  current?: string;
+  skipTo: string;
+  skipLabel: string;
+}
+
+const { section, current, skipTo, skipLabel } = Astro.props;
+const links = [
+  { href: "/docs/", label: "Docs", match: "docs" },
+  { href: "/rules/", label: "Rules", match: "rules" },
+  { href: "/demo/", label: "Demo", match: "demo" },
+  { href: "/changelog/", label: "Changelog", match: "changelog" },
+];
+const isCurrent = (match: string) => (match === "docs" ? Boolean(section) && !links.some((l) => l.match === current && l.match !== "docs") : match === current);
+const palette = guideGroups.flatMap(({ label, slugs }) =>
+  slugs.map(getGuide).map((guide) => ({ group: label, href: guide.route, title: guide.slug === "docs" ? "Documentation home" : guide.label, text: guide.description })),
+);
+---
+
+<header class="site-header">
+  <a class="skip" href={skipTo}>{skipLabel}</a>
+  <div class="site-bar">
+    <Brand href="/" />
+    <nav class="site-nav" aria-label="Primary">
+      {
+        links.map((link) => (
+          <a href={link.href} aria-current={isCurrent(link.match) ? "true" : undefined}>
+            {link.label}
+          </a>
+        ))
+      }
+    </nav>
+    <div class="site-tools">
+      <button type="button" class="search-trigger" data-palette-open aria-haspopup="dialog" aria-label="Search the docs">
+        <span>Search<span class="search-wide"> the docs</span></span>
+        <kbd aria-hidden="true">/</kbd>
+      </button>
+      <a class="site-github" href={siteMetadata.repository}>GitHub ↗</a>
+      <button type="button" class="menu-trigger" data-menu-open aria-haspopup="dialog">Menu</button>
+    </div>
+  </div>
+</header>
+
+<dialog class="palette" data-palette aria-label="Search the docs">
+  <div class="palette-field">
+    <span aria-hidden="true">❯</span>
+    <input
+      type="search"
+      placeholder="Search guides, flags and rules"
+      autocomplete="off"
+      spellcheck="false"
+      role="combobox"
+      aria-expanded="true"
+      aria-controls="palette-list"
+      aria-autocomplete="list"
+      aria-label="Search the docs"
+      data-palette-input
+    />
+    <kbd>esc</kbd>
+  </div>
+  <ul class="palette-list" id="palette-list" role="listbox" aria-label="Results" data-palette-list></ul>
+  <p class="visually-hidden" role="status" aria-atomic="true" data-palette-status></p>
+  <p class="palette-foot" aria-hidden="true">
+    <span><kbd>↑</kbd> <kbd>↓</kbd> move</span>
+    <span><kbd>enter</kbd> open</span>
+    <span data-palette-count></span>
+  </p>
+  <script is:inline type="application/json" data-palette-guides set:html={JSON.stringify(palette)} />
+</dialog>
+
+<dialog class="site-menu" data-menu aria-label="Menu">
+  <div class="site-menu-head">
+    <Brand href="/" />
+    <button type="button" class="menu-trigger" data-menu-close>Close</button>
+  </div>
+  <nav aria-label="All pages">
+    {
+      guideGroups.map(({ label, slugs }) => (
+        <>
+          <strong>{label}</strong>
+          {slugs.map(getGuide).map((guide) => (
+            <a href={guide.route} aria-current={guide.slug === current ? "page" : undefined}>
+              {guide.slug === "docs" ? "Documentation home" : guide.label}
+            </a>
+          ))}
+        </>
+      ))
+    }
+    <strong>Elsewhere</strong>
+    <a href={siteMetadata.repository}>GitHub ↗</a>
+  </nav>
+</dialog>
+
+<script>
+  import "../scripts/palette.js";
+</script>

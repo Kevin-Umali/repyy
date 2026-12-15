@@ -1,7 +1,7 @@
 export const installs = [
-  { id: "brew", command: "brew install --cask Kevin-Umali/tap/repyy" },
-  { id: "scoop", command: "scoop bucket add repyy https://github.com/Kevin-Umali/scoop-bucket; scoop install repyy/repyy" },
-  { id: "go", command: "go install github.com/Kevin-Umali/repyy/cmd/repyy@latest" },
+  { id: "brew", label: "Homebrew", command: "brew install --cask Kevin-Umali/tap/repyy" },
+  { id: "scoop", label: "Scoop", command: "scoop bucket add repyy https://github.com/Kevin-Umali/scoop-bucket; scoop install repyy/repyy" },
+  { id: "go", label: "Go", command: "go install github.com/Kevin-Umali/repyy/cmd/repyy@latest" },
 ];
 
 export const tree = [
@@ -80,18 +80,9 @@ export const evidence = [
 
 export const faq = [
   [
-    "does “no findings” mean the repository is safe?",
+    "Does “no findings” mean the repository is safe?",
     "No. It means the completed scan matched no enabled rule. Static analysis can miss malicious behavior and can flag harmless code.",
   ],
-  ["can I scan private repositories?", "Yes. HTTPS clones can use supported provider tokens. SSH remotes use your existing SSH agent."],
-  ["can a repository weaken its own scan?", "No. A repository's own .repyy.yaml is ignored. Pass a config you trust with --config."],
+  ["Can I scan private repositories?", "Yes. HTTPS clones can use supported provider tokens. SSH remotes use your existing SSH agent."],
+  ["Can a repository weaken its own scan?", "No. A repository's own .repyy.yaml is ignored. Pass a config you trust with --config."],
 ];
-
-export const matrix = [
-  `              <span class="t-m">confidence →</span>`,
-  `              low    med    high`,
-  `<span class="t-m">severity</span> high │  ·      <span class="t-a">●</span>      ·`,
-  `         med  │  ·      <b>●</b>      ·`,
-  `         low  │  ·      ·      <b>●</b>`,
-  `              └─────────────────────`,
-].join("\n");
