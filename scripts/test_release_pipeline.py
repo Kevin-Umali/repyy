@@ -132,13 +132,13 @@ with open(os.environ["FAKE_GH_LOG"], "a") as f:
     f.write(json.dumps(sys.argv[1:]) + "\\n")
 state = json.load(open(os.environ["FAKE_GH_STATE"]))
 if sys.argv[1] == "api":
-    if len(sys.argv) != 3:
+    if not all(flag in sys.argv for flag in ("--paginate", "--slurp", "repos/Kevin-Umali/repyy/releases", "per_page=100")):
         print("unsupported api flag", file=sys.stderr)
         sys.exit(1)
     if "error" in state:
         print(state["error"], file=sys.stderr)
         sys.exit(1)
-    print(json.dumps(state))
+    print(json.dumps(state.get("pages", [[dict(state, tag_name="v1.2.3")]])))
 elif sys.argv[1:3] == ["release", "download"]:
     from pathlib import Path
     destination = Path(sys.argv[sys.argv.index("--dir") + 1])
@@ -147,7 +147,7 @@ elif sys.argv[1:3] == ["release", "download"]:
 """)
         gh.chmod(0o755)
 
-    def run_cli(self, state):
+    def run_cli(self, state, command=None):
         self.state.write_text(json.dumps(state))
         env = dict(
             os.environ,
@@ -156,7 +156,11 @@ elif sys.argv[1:3] == ["release", "download"]:
             FAKE_GH_STATE=str(self.state),
         )
         result = subprocess.run(
-            [sys.executable, str(SCRIPT), "upload", "v1.2.3", SOURCE, str(self.public)],
+            [
+                sys.executable,
+                str(SCRIPT),
+                *(command or ["upload", "v1.2.3", SOURCE, str(self.public)]),
+            ],
             env=env,
             text=True,
             capture_output=True,
@@ -179,7 +183,7 @@ elif sys.argv[1:3] == ["release", "download"]:
         self.assertFalse(any(call[:2] == ["release", "upload"] for call in calls))
 
     def test_missing_release_creates_draft_and_uploads_assets(self):
-        result, calls = self.run_cli({"error": "gh: Not Found (HTTP 404)"})
+        result, calls = self.run_cli({"pages": [[]]})
         self.assertEqual(result.returncode, 0, result.stderr)
         created = next(call for call in calls if call[:2] == ["release", "create"])
         self.assertIn("--verify-tag", created)
@@ -244,9 +248,55 @@ elif sys.argv[1:3] == ["release", "download"]:
         self.assertNotIn(str(self.public / "checksums.txt"), uploaded)
         self.assertNotIn("--clobber", uploaded)
 
+    def test_paginated_draft_lookup_and_duplicate_rejection(self):
+        draft = {"tag_name": "v1.2.3", "draft": True, "assets": []}
+        other = dict(draft, tag_name="v1.2.30")
+        result, calls = self.run_cli({"pages": [[other], [draft]]})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(any(call[:2] == ["release", "create"] for call in calls))
+        self.log.unlink()
+        result, calls = self.run_cli({"pages": [[draft], [draft]]})
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Multiple releases", result.stderr)
+        self.assertFalse(any(call[0] == "release" for call in calls))
+
+    def test_retry_requires_checkpoint_for_existing_files(self):
+        for draft, assets in ((False, []), (True, [{"name": "checksums.txt"}])):
+            for checkpoint in ([], ["123"]):
+                with self.subTest(draft=draft, checkpoint=checkpoint):
+                    result, _ = self.run_cli(
+                        {"draft": draft, "assets": assets},
+                        ["check-retry", "v1.2.3", *checkpoint],
+                    )
+                    self.assertEqual(
+                        result.returncode == 0, bool(checkpoint), result.stderr
+                    )
+
+    def test_retry_allows_empty_or_absent_draft_but_rejects_api_failure(self):
+        for state, allowed in (
+            ({"pages": [[]]}, True),
+            ({"draft": True, "assets": []}, True),
+            ({"error": "gh: Not Found (HTTP 404)"}, False),
+        ):
+            with self.subTest(state=state):
+                result, _ = self.run_cli(state, ["check-retry", "v1.2.3"])
+                self.assertEqual(result.returncode == 0, allowed, result.stderr)
+
+    def test_retry_rejects_ambiguity_even_with_checkpoint_and_invalid_run_id(self):
+        draft = {"tag_name": "v1.2.3", "draft": True, "assets": []}
+        result, _ = self.run_cli(
+            {"pages": [[draft], [draft]]}, ["check-retry", "v1.2.3", "123"]
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Multiple releases", result.stderr)
+        self.log.unlink()
+        result, calls = self.run_cli({"pages": [[]]}, ["check-retry", "v1.2.3", "0"])
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(calls, [])
+
     def test_unsafe_local_files_are_rejected_before_api_call(self):
         (self.public / "wild*.txt").write_text("bad")
-        result, calls = self.run_cli({"error": "gh: Not Found (HTTP 404)"})
+        result, calls = self.run_cli({"pages": [[]]})
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(calls, [])
 
