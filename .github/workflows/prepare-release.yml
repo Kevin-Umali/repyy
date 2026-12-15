@@ -6,9 +6,20 @@ on:
     types: [completed]
     branches: [main]
   workflow_dispatch:
+    inputs:
+      action:
+        description: Diagnose, resume publication, retry failed packages or refresh the release PR
+        type: choice
+        required: true
+        default: diagnose
+        options:
+          - diagnose
+          - resume
+          - packages
+          - proposal
 
 concurrency:
-  group: prepare-release-main
+  group: prepare-release-main-${{ github.event_name }}
   cancel-in-progress: false
 
 permissions:
@@ -16,7 +27,7 @@ permissions:
 
 jobs:
   dispatch:
-    name: Start release after successful main validation
+    name: Prepare or recover a release
     if: >-
       github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch'
       || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push'))
@@ -29,7 +40,15 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: ${{ github.event_name == 'workflow_dispatch' && '0' || '1' }}
+      - name: Recover from the merged release PR or latest published release
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ACTION: ${{ inputs.action }}
+        run: python3 scripts/recover-release.py "$ACTION"
       - name: Dispatch a new version
+        if: github.event_name == 'workflow_run'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           VALIDATED_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}

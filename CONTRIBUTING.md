@@ -141,15 +141,31 @@ Maintainers may ask for a narrower rule or more negative tests when a detection 
 accusations. Security-sensitive reports belong in GitHub's private vulnerability reporting flow
 described in `SECURITY.md`.
 
-## Release retries
+## Release recovery
 
-Run the Release workflow from `main` after its CI passes. If a build failed before it saved the
-release bundle, run Release with `tag` set to the existing version. For a later failure, rerun the
-failed job. To retry with updated workflow code, supply `tag` and the original build run's ID as
-`resume_run_id`. Build checkpoints are retained for 90 days.
+Open **Actions → Prepare release → Run workflow** on `main`. Start with **diagnose**.
+Read the run summary before retrying.
 
-Homebrew and Scoop publish in separate jobs. They skip identical manifests and refuse to replace
-newer versions or conflicting manifests.
+| Action | When to use it |
+| --- | --- |
+| `diagnose` | Find the pending PR, release status and saved build without changing GitHub. |
+| `resume` | Continue a merged release after CI, signing, upload or verification failed. |
+| `packages` | Retry failed Homebrew or Scoop jobs after verified publication. |
+| `proposal` | Refresh the release PR when no merged release is pending. |
+
+The workflow finds the merged PR even after later pushes to `main`. It checks the original
+commit and selects the newest retained build for that version from the main Release workflow.
+If the first build stopped before saving files, **resume** starts the build.
+Checkpoints expire after 90 days. Recovery refuses to rebuild published releases or
+nonempty drafts without a checkpoint. Inspect conflicting drafts or hashes before retrying.
+Keep the pending label until publication succeeds.
+
+For a known checkpoint, run **Release** on `main` with the existing `tag` and original
+`resume_run_id`. Use **Re-run failed jobs** on the original run to repeat only failed stages
+with the original workflow. The package jobs refuse conflicting manifests and older versions.
+
+Run **Actions → CI → Run workflow** for a full check on demand. Release authorization
+still requires successful push CI on the exact source. Rerun that push if it failed.
 
 ## Formatting
 
@@ -186,21 +202,17 @@ read/write access (and metadata read). A credential whose identity can open PRs
 and trigger their CI is necessary. With the default `GITHUB_TOKEN`,
 `opened`, `synchronize`, and `reopened` PR CI requires human approval; this
 repository currently disables bot-created PRs through that token. Do not reuse the downstream package publisher
-credential. No repository settings or secrets are changed by this PR.
+credential.
 
 After successful push CI on the merged release PR, Prepare release dispatches
 Release with that exact source SHA, even if main has advanced. Ordinary merges
 do not publish. A main workflow controller must also have passed CI before a
-release runs. If dispatch or publishing fails, rerun Prepare release or dispatch
-it manually after CI passes. Release accepts `source_sha` for that validated
-source, `tag` for an existing immutable tag, and `resume_run_id` to restore the
-original saved build. Published files cannot be rebuilt. After publication the
-pending label is removed so Release Please can propose the next version.
+release runs. After verified publication, Release clears the pending label and
+runs Release Please again to include changes merged during publication.
+See [Release recovery](#release-recovery) for manual retries.
 
-The current main protection requires PRs and checks but zero formal approvals;
-merging the release PR is the maintainer's release decision. A separate reviewer
-approval is not imposed by the automation. Verify the new credential and a real
-generated PR's CI in GitHub before relying on automatic release preparation.
+Branch protection requires `CI passed` alongside the individual checks.
+Merging the release PR authorizes publication.
 
 Offline validation (the pinned action's lockfile uses `release-please@17.3.0`):
 

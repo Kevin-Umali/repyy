@@ -3,13 +3,13 @@ name: CI
 # Pull requests run the checks whose inputs changed. Each job decides that in its own
 # first step (.github/actions/affected), so no check waits on another. Pushes to main,
 # merge-queue groups and release validation run every check. Changes to workflows, local
-# actions, go.mod or go.sum rerun everything. Add "CI passed" to branch protection,
-# retaining existing checks.
+# actions, go.mod or go.sum rerun everything. Branch protection requires "CI passed".
 
 on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
   merge_group:
   workflow_call:
     inputs:
@@ -19,7 +19,7 @@ on:
         type: string
 
 concurrency:
-  group: ci-${{ github.workflow }}-${{ inputs.source_ref || github.ref }}
+  group: ci-${{ github.workflow }}-${{ github.event_name }}-${{ inputs.source_ref || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
