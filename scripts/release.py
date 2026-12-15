@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Check release validation, record asset hashes, and upload missing draft files."""
 
 import argparse
@@ -27,10 +26,37 @@ def api(endpoint, *fields):
             *[item for field in fields for item in ("-f", field)],
         ],
         check=True,
-        capture_output=True,
+        stdout=subprocess.PIPE,
         text=True,
     )
     return json.loads(result.stdout)
+
+
+def find_release(tag):
+    """Find exactly one release, including drafts, across every result page."""
+    pages = api(f"repos/{REPO}/releases", "per_page=100")
+    matches = [
+        release for page in pages for release in page if release["tag_name"] == tag
+    ]
+    if len(matches) > 1:
+        raise ValueError(f"Multiple releases match {tag}")
+    return matches[0] if matches else None
+
+
+def check_retry(args):
+    if args.run_id is not None and not re.fullmatch(r"[1-9][0-9]*", args.run_id):
+        raise ValueError("Invalid checkpoint run ID")
+    release = find_release(args.tag)
+    if release is not None:
+        if type(release["draft"]) is not bool or not isinstance(
+            release["assets"], list
+        ):
+            raise ValueError("Invalid release metadata")
+        if not args.run_id and (not release["draft"] or release["assets"]):
+            raise ValueError(
+                "Supply resume_run_id to reuse the original build checkpoint; "
+                "published releases and nonempty drafts cannot be rebuilt"
+            )
 
 
 def check_ci(args):
@@ -128,15 +154,8 @@ def upload_assets(args):
             or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._+-]*", path.name)
         ):
             raise ValueError(f"Unsafe release asset: {path}")
-    response = subprocess.run(
-        ["gh", "api", f"repos/{REPO}/releases/tags/{args.tag}"],
-        text=True,
-        capture_output=True,
-        check=False,
-    )
-    if response.returncode:
-        if not re.search(r"\(HTTP 404\)\s*$", response.stderr):
-            raise RuntimeError(f"Could not read release: {response.stderr.strip()}")
+    release = find_release(args.tag)
+    if release is None:
         subprocess.run(
             [
                 "gh",
@@ -155,8 +174,6 @@ def upload_assets(args):
             check=True,
         )
         release = {"draft": True, "assets": []}
-    else:
-        release = json.loads(response.stdout)
     assets = {asset["name"]: asset for asset in release["assets"]}
     if len(assets) != len(release["assets"]) or assets.keys() - {
         path.name for path in paths
@@ -211,6 +228,11 @@ def main():
     commands = parser.add_subparsers(dest="command", required=True)
     ci = commands.add_parser("ci", help="Check the latest main validation for a commit")
     ci.add_argument("source_sha")
+    retry = commands.add_parser(
+        "check-retry", help="Require a checkpoint for existing release files"
+    )
+    retry.add_argument("tag")
+    retry.add_argument("run_id", nargs="?")
     for command in ("create", "validate", "upload"):
         sub = commands.add_parser(command)
         sub.add_argument("tag")
@@ -219,13 +241,17 @@ def main():
             sub.add_argument("controller_sha")
         sub.add_argument("directory", type=Path)
     args = parser.parse_args()
-    if not re.fullmatch(r"[0-9a-f]{40}", args.source_sha):
+    if args.command != "check-retry" and not re.fullmatch(
+        r"[0-9a-f]{40}", args.source_sha
+    ):
         parser.error("Expected a lowercase 40-character commit SHA")
     if args.command != "ci" and not re.fullmatch(
         r"v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)", args.tag
     ):
         parser.error("Invalid release tag")
-    if args.command == "ci":
+    if args.command == "check-retry":
+        check_retry(args)
+    elif args.command == "ci":
         check_ci(args)
     elif args.command == "upload":
         upload_assets(args)

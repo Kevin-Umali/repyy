@@ -14,13 +14,27 @@ permissions:
 
 jobs:
   propose:
+    if: github.ref == 'refs/heads/main'
+    permissions:
+      contents: read
+      pull-requests: read
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check for a pending publication
+        id: pending
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python3 scripts/recover-release.py gate
       - name: Require the dedicated PR credential
+        if: steps.pending.outputs.blocked != 'true'
         env:
           RELEASE_PR_TOKEN: ${{ secrets.REPYY_RELEASE_PR_TOKEN }}
         run: test -n "$RELEASE_PR_TOKEN"
       - uses: googleapis/release-please-action@5c625bfb5d1ff62eadeeb3772007f7f66fdcf071 # v4
+        if: steps.pending.outputs.blocked != 'true'
         with:
           token: ${{ secrets.REPYY_RELEASE_PR_TOKEN }}
           config-file: release-please-config.json

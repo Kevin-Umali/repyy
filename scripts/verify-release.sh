@@ -12,8 +12,21 @@ cd "$verify_dir"
 source_ref="refs/tags/$release_tag"
 identity="https://github.com/$repo/.github/workflows/release.yml@$source_ref"
 verify_attestation() {
-  gh attestation verify "$@" --repo "$repo" \
-    --source-ref "$source_ref" --cert-identity "$identity"
+  local delay message
+  for delay in 2 5 0; do
+    if message="$(gh attestation verify "$@" --repo "$repo" \
+      --source-ref "$source_ref" --cert-identity "$identity" 2>&1)"; then
+      printf '%s\n' "$message"
+      return 0
+    fi
+    printf '%s\n' "$message" >&2
+    case "$message" in
+    *"public good verifier is not available"* | *"TLS handshake timeout"* | *"HTTP 503"* | *"HTTP 502"* | *"HTTP 504"*) ;;
+    *) return 1 ;;
+    esac
+    if ((delay == 0)); then return 1; fi
+    sleep "$delay"
+  done
 }
 if [[ -f release.json ]]; then
   source_ref="refs/heads/main"
