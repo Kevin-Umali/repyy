@@ -10,7 +10,7 @@ locations and scan coverage. Review the result before deciding whether to run th
 
 [Documentation](https://repyy.dev/docs/) · [Sample HTML report](https://repyy.dev/demo/sample/sample.html) · [Trust and limitations](https://repyy.dev/trust/)
 
-![Repyy’s terminal review of a demo checkout: a findings queue with severity badges, and a sidebar with the status, severity counts, coverage and the selected finding’s next step.](site/public/images/terminal-review.png)
+![Repyy’s terminal review of a demo checkout: a findings queue labelled by severity, and a sidebar with the status, severity counts, a coverage strip and the selected finding.](site/public/images/terminal-review.png)
 
 ## Quick start
 
