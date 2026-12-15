@@ -10,6 +10,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/Kevin-Umali/repyy/internal/model"
+	"github.com/Kevin-Umali/repyy/internal/output"
 )
 
 func (r *review) openReader(view pane, body string) {
@@ -28,7 +29,7 @@ func (r *review) showDetail(f model.Finding) {
 		body += section("recommended action") + f.Remediation + "\n"
 	}
 	if f.Evidence != "" {
-		gutter := lipgloss.NewStyle().Border(lipgloss.ThickBorder(), false, false, false, true).
+		gutter := lipgloss.NewStyle().Border(lipgloss.NormalBorder(), false, false, false, true).
 			BorderForeground(severityColor(f.Severity)).PaddingLeft(1).Foreground(theme.text)
 		body += section("evidence") + gutter.Render(plainEvidence(f.Evidence)) + "\n"
 	}
@@ -84,14 +85,17 @@ func (r *review) showCoverage() {
 	result := r.report.Results[r.repository]
 	section := func(title string) string { return "\n\n" + label(title) + "\n" }
 	body := strong.Render(result.Target) + "\n" + statusBadge(result.DecisionStatus()) + "\n"
-	state := lipgloss.NewStyle().Foreground(theme.ok).Render("● complete coverage")
+	state := lipgloss.NewStyle().Foreground(theme.ok).Render("■ complete coverage")
 	if !result.Coverage.Complete {
-		state = lipgloss.NewStyle().Foreground(theme.medium).Render("◐ partial coverage")
+		state = lipgloss.NewStyle().Foreground(theme.medium).Render("■ partial coverage")
 	}
 	body += "\n" + state + muted.Render(fmt.Sprintf(" · %d files · %s · %s", result.Coverage.FilesScanned, humanBytes(result.Coverage.BytesScanned), result.Duration.Round(time.Millisecond)))
 	if result.ScanMode != "" {
 		body += muted.Render(" · " + string(result.ScanMode) + " scan")
 	}
+	flagged, skipped, hit := output.FlaggedFiles(result.Findings), len(result.Coverage.Skipped), topSeverityColor(result.Findings)
+	body += section("what was read") + ticks(min(64, r.detail.Width()), result.Coverage.FilesScanned, flagged, skipped, hit) + "\n" +
+		tickLegend(result.Coverage.FilesScanned, flagged, skipped, hit)
 	if result.Error != "" {
 		body += section("scan error") + lipgloss.NewStyle().Foreground(theme.critical).Render(result.Error)
 	}

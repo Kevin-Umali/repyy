@@ -75,7 +75,7 @@ func newReview(report model.Report, opts Options) review {
 	findings.FilterInput.Prompt = "Search  "
 	findings.FilterInput.Placeholder = "severity, message, rule or path"
 	search := textinput.StyleState{Prompt: strong, Placeholder: muted}
-	findings.FilterInput.SetStyles(textinput.Styles{Focused: search, Blurred: search, Cursor: textinput.CursorStyle{Color: lipgloss.Color("#f1b199")}})
+	findings.FilterInput.SetStyles(textinput.Styles{Focused: search, Blurred: search, Cursor: textinput.CursorStyle{Color: theme.accent}})
 
 	findings.SetShowTitle(false)
 	findings.SetShowStatusBar(false)
@@ -83,9 +83,9 @@ func newReview(report model.Report, opts Options) review {
 	findings.DisableQuitKeybindings()
 
 	styles := table.DefaultStyles()
-	styles.Header = strong.Padding(0, 1)
+	styles.Header = muted.Padding(0, 1)
 	styles.Cell = lipgloss.NewStyle().Padding(0, 1)
-	styles.Selected = bar.Bold(true)
+	styles.Selected = bar
 	repos := table.New(table.WithFocused(true), table.WithStyles(styles))
 
 	notes := textarea.New()
@@ -94,7 +94,7 @@ func newReview(report model.Report, opts Options) review {
 	notes.CharLimit = 4000
 	notes.ShowLineNumbers = false
 	editor := textarea.StyleState{Placeholder: muted, Selection: lipgloss.NewStyle().Reverse(true)}
-	notes.SetStyles(textarea.Styles{Focused: editor, Blurred: editor, Cursor: textarea.CursorStyle{Color: lipgloss.Color("#f1b199")}})
+	notes.SetStyles(textarea.Styles{Focused: editor, Blurred: editor, Cursor: textarea.CursorStyle{Color: theme.accent}})
 
 	detail := viewport.New()
 	detail.SoftWrap = true
@@ -386,7 +386,7 @@ func (r *review) tabLabels() []string {
 	}
 	for i, label := range labels {
 		if i == active {
-			labels[i] = accent.Render("● " + label)
+			labels[i] = accent.Render("■ " + label)
 		} else {
 			labels[i] = muted.Render(label)
 		}

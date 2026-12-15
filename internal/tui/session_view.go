@@ -41,7 +41,15 @@ func (m *session) render() string {
 		keys = dialogKeys
 	}
 
-	lines := []string{m.headerBar(section, width), divider.Render(strings.Repeat("─", width)), ""}
+	margin := strings.Repeat(" ", left)
+	fit := func(line string) string { return margin + ansi.Truncate(line, width, "…") }
+	join := m.junction()
+	var junctions []int
+	gap := ""
+	if join >= 0 {
+		junctions = []int{join}
+		gap = strings.Repeat(" ", join) + divider.Render("│")
+	}
 	content := strings.Split(body, "\n")
 	height := m.bodyHeight()
 	if len(content) > height {
@@ -50,16 +58,16 @@ func (m *session) render() string {
 	for len(content) < height {
 		content = append(content, "")
 	}
-	lines = append(lines, content...)
-	lines = append(lines, m.statusBar(width), m.help.ShortHelpView(keys))
-	margin := strings.Repeat(" ", left)
-	for i, line := range lines {
-		lines[i] = margin + ansi.Truncate(line, width, "…")
+	lines := []string{fit(m.headerBar(section, width)), rule(m.width, left, width, "┬", junctions...), fit(gap)}
+	for _, line := range content {
+		lines = append(lines, fit(line))
 	}
+	start, end := m.statusLabels()
+	lines = append(lines, labeledRule(m.width, left, width, "┴", junctions, start, end), fit(m.help.ShortHelpView(keys)))
 
 	layers := []*lipgloss.Layer{lipgloss.NewLayer(strings.Join(lines, "\n")).ID("frame")}
 	if m.reviewVisible() {
-		x := left
+		x := left + 1
 		for i, label := range m.review.tabLabels() {
 			tab := lipgloss.NewLayer(label).ID(fmt.Sprintf("tab:%d", i+1)).X(x).Y(1).Z(2)
 			layers = append(layers, tab)
@@ -100,21 +108,25 @@ func (m *session) headerBar(section string, width int) string {
 	return title + strings.Repeat(" ", max(1, gap)) + target + "  " + badge
 }
 
-func (m *session) statusBar(width int) string {
+func (m *session) statusLabels() (string, string) {
 	mode, message, position := m.status()
-	left := modePill(mode)
+	start := label(mode)
 	if message != "" {
-		left += "  " + message
+		start += "  " + message
 	}
-	if position == "" {
-		return left
+	if position != "" {
+		position = muted.Render(position)
 	}
-	position = muted.Render(position)
-	gap := width - lipgloss.Width(left) - lipgloss.Width(position)
-	if gap < 2 {
-		return left
+	return start, position
+}
+
+// junction is the body column of the review sidebar's divider, or -1 when no
+// sidebar is showing. The top and bottom rules join it there.
+func (m *session) junction() int {
+	if m.phase == ready && m.review.pane == findingsPane && len(m.review.report.Results) > 0 && m.review.wide() {
+		return m.review.queueWidth() + 1
 	}
-	return left + strings.Repeat(" ", gap) + position
+	return -1
 }
 
 func (m *session) status() (mode, message, position string) {
@@ -211,9 +223,9 @@ func keyGrid(groups [][]key.Binding) string {
 
 func dialogBox(title, body string, width int) string {
 	inner := width - 6
-	content := accent.Render(title) + "\n\n" + body
+	content := label(title) + "\n\n" + body
 	return lipgloss.NewStyle().
-		Border(lipgloss.RoundedBorder()).BorderForeground(theme.accent).
+		Border(lipgloss.NormalBorder()).BorderForeground(theme.subtle).
 		Padding(1, 2).Width(width).
 		Render(lipgloss.NewStyle().Width(inner).Render(content))
 }
@@ -270,7 +282,7 @@ func (m *session) screen() (string, string, []key.Binding) {
 		if !m.openingReport {
 			message = "Unable to run scan"
 		}
-		body := lipgloss.NewStyle().Foreground(theme.critical).Bold(true).Render("✕ "+message) + "\n\n" +
+		body := lipgloss.NewStyle().Foreground(theme.critical).Render("■ "+message) + "\n\n" +
 			ansi.Wrap(output.SanitizeSourceText(m.err.Error()), m.bodyWidth(), "")
 		keys := []key.Binding{hint("r", "retry"), quitKey}
 		if m.opts.PickReport || m.opts.PromptTarget || m.opts.Home {

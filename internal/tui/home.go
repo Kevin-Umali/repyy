@@ -27,7 +27,8 @@ var workspaces = []struct {
 const (
 	cardGap       = 2
 	homeCardsTop  = 5
-	homeCardsRows = 5
+	homeCardsRows = 6
+	cardLines     = 3
 )
 
 func (m *session) showHome() {
@@ -62,7 +63,7 @@ func (m *session) homeView() string {
 	var mark strings.Builder
 	for _, row := range wordmark {
 		for i, r := range []rune(row) {
-			style := lipgloss.NewStyle().Foreground(stops[i]).Bold(true)
+			style := lipgloss.NewStyle().Foreground(stops[i])
 			if r == '/' {
 				style = accent
 			}
@@ -81,19 +82,52 @@ func (m *session) homeView() string {
 			body += marker + muted.Render(w.key) + "  " + lipgloss.NewStyle().Width(11).Render(name) + muted.Render(w.lines[0]+" "+w.lines[1]) + "\n"
 		}
 	} else {
-		cards := make([]string, len(workspaces))
-		for i, w := range workspaces {
-			border, title := theme.subtle, strong.Render(w.key+"  "+w.name)
-			if i == m.homeChoice {
-				border, title = theme.accent, accent.Render(w.key+"  "+w.name)
-			}
-			cards[i] = lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(border).
-				Padding(0, 1).Width(m.cardWidth()).
-				Render(title + "\n" + muted.Render(w.lines[0]) + "\n" + muted.Render(w.lines[1]))
-		}
-		body += lipgloss.JoinHorizontal(lipgloss.Top, cards[0], strings.Repeat(" ", cardGap), cards[1], strings.Repeat(" ", cardGap), cards[2])
+		body += m.homeFrame()
 	}
 	return body + "\n\n" + muted.Render("Every workspace reads the target as data. Nothing in it is installed or run.")
+}
+
+// homeFrame draws the workspaces as cells of one frame that share their borders.
+func (m *session) homeFrame() string {
+	cw := m.cardWidth()
+	edge := func(l, mid, r string) string {
+		parts := make([]string, len(workspaces))
+		for i := range parts {
+			parts[i] = strings.Repeat("─", cw)
+		}
+		return divider.Render(l + strings.Join(parts, mid) + r)
+	}
+	cells := make([][]string, len(workspaces))
+	for i, w := range workspaces {
+		marker, title := " ", muted.Render(w.key)+"  "+strong.Render(w.name)
+		if i == m.homeChoice {
+			marker, title = accent.Render("▍"), accent.Render(w.key+"  "+w.name)
+		}
+		text := strings.Split(lipgloss.NewStyle().Width(cw-2).Render(w.lines[0]+" "+w.lines[1]), "\n")
+		rows := []string{title}
+		for j := range cardLines {
+			line := ""
+			if j < len(text) {
+				line = muted.Render(strings.TrimRight(text[j], " "))
+			}
+			rows = append(rows, line)
+		}
+		for j, row := range rows {
+			rows[j] = marker + " " + row + strings.Repeat(" ", max(0, cw-2-lipgloss.Width(row)))
+		}
+		cells[i] = rows
+	}
+	lines := []string{edge("┌", "┬", "┐")}
+	bar := divider.Render("│")
+	for j := range cells[0] {
+		line := bar
+		for i := range cells {
+			line += cells[i][j] + bar
+		}
+		lines = append(lines, line)
+	}
+	lines = append(lines, edge("└", "┴", "┘"))
+	return strings.Join(lines, "\n")
 }
 
 func (m *session) homeKeys() []key.Binding {
@@ -110,8 +144,11 @@ func (m *session) homeCardAt(x, y int) int {
 	if y < homeCardsTop || y >= homeCardsTop+homeCardsRows {
 		return -1
 	}
-	span := m.cardWidth() + cardGap
-	if i := x / span; i < len(workspaces) && x%span < m.cardWidth() {
+	span := m.cardWidth() + 1
+	if x < 1 {
+		return -1
+	}
+	if i := (x - 1) / span; i < len(workspaces) && (x-1)%span < m.cardWidth() {
 		return i
 	}
 	return -1

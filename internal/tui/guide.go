@@ -26,9 +26,8 @@ func renderGuideMarkdown(width int, source string) string {
 	renderer, err := glamour.NewTermRenderer(
 		glamour.WithWordWrap(width),
 		glamour.WithStyles(glamouransi.StyleConfig{
-			Heading: glamouransi.StyleBlock{StylePrimitive: glamouransi.StylePrimitive{Color: new("#f1b199"), Bold: new(true)}},
-			Strong:  glamouransi.StylePrimitive{Bold: new(true)},
-			Code:    glamouransi.StyleBlock{StylePrimitive: glamouransi.StylePrimitive{Color: new("#f1b199")}},
+			Heading: glamouransi.StyleBlock{StylePrimitive: glamouransi.StylePrimitive{Color: new(theme.accentHex)}},
+			Code:    glamouransi.StyleBlock{StylePrimitive: glamouransi.StylePrimitive{Color: new(theme.accentHex)}},
 			Item:    glamouransi.StylePrimitive{BlockPrefix: "• "},
 		}),
 	)

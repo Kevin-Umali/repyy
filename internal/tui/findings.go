@@ -2,6 +2,7 @@ package tui
 
 import (
 	"fmt"
+	"image/color"
 	"io"
 	"strconv"
 	"strings"
@@ -15,6 +16,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/Kevin-Umali/repyy/internal/model"
+	"github.com/Kevin-Umali/repyy/internal/output"
 )
 
 type findingItem struct {
@@ -67,7 +69,7 @@ func (d findingRows) Render(w io.Writer, m list.Model, index int, item list.Item
 	}
 	rule := " · " + f.RuleID
 	path := tailWithin(pathAt(f.Path, f.Line), max(1, width-lipgloss.Width(rule)))
-	lines = append(lines, strings.Repeat(" ", badgeWidth)+muted.Render(path)+divider.Render(rule))
+	lines = append(lines, strings.Repeat(" ", badgeWidth)+muted.Render(path+rule))
 	for len(lines) < d.Height() {
 		lines = append(lines, "")
 	}
@@ -175,7 +177,7 @@ func (r *review) findingsScreen() (string, string, []key.Binding) {
 	}
 	left := lipgloss.NewStyle().Width(r.queueWidth()).Render(main)
 	side := lipgloss.NewStyle().Border(lipgloss.NormalBorder(), false, false, false, true).
-		BorderForeground(theme.subtle).PaddingLeft(2).Width(sidebarWidth + 2).
+		BorderForeground(theme.subtle).PaddingLeft(2).Width(sidebarWidth + 2).Height(r.height).
 		Render(r.sidebar(result))
 	return "Review", lipgloss.JoinHorizontal(lipgloss.Top, left, " ", side), keys
 }
@@ -193,8 +195,6 @@ func (r *review) banner() string {
 	}
 	return ""
 }
-
-func label(text string) string { return divider.Render(strings.ToUpper(text)) }
 
 func (r *review) sidebar(result model.RepoResult) string {
 	width := sidebarWidth - 2
@@ -217,12 +217,12 @@ func (r *review) sidebar(result model.RepoResult) string {
 		if n > 0 {
 			fill = max(1, n*14/total)
 		}
-		meter := lipgloss.NewStyle().Foreground(severityColor(s)).Render(strings.Repeat("█", fill)) + divider.Render(strings.Repeat("░", 14-fill))
+		meter := lipgloss.NewStyle().Foreground(severityColor(s)).Render(strings.Repeat("━", fill)) + divider.Render(strings.Repeat("─", 14-fill))
 		lines = append(lines, lipgloss.NewStyle().Width(9).Render(severityText(s))+meter+muted.Render(fmt.Sprintf(" %d", n)))
 	}
-	coverage := lipgloss.NewStyle().Foreground(theme.ok).Render("● complete")
+	coverage := lipgloss.NewStyle().Foreground(theme.ok).Render("■ complete")
 	if !result.Coverage.Complete {
-		coverage = lipgloss.NewStyle().Foreground(theme.medium).Render("◐ partial")
+		coverage = lipgloss.NewStyle().Foreground(theme.medium).Render("■ partial")
 	}
 	var facts []string
 	if result.Duration > 0 {
@@ -231,14 +231,13 @@ func (r *review) sidebar(result model.RepoResult) string {
 	if result.ScanMode != "" {
 		facts = append(facts, string(result.ScanMode)+" scan")
 	}
-	scan := strings.Join(facts, " · ")
-	lines = append(lines, "", label("coverage"), coverage+muted.Render(fmt.Sprintf(" · %d files", result.Coverage.FilesScanned)), muted.Render(scan))
-	if skipped := len(result.Coverage.Skipped); skipped > 0 {
-		lines = append(lines, muted.Render(fmt.Sprintf("%d skipped areas · press 3", skipped)))
-	}
+	flagged, skipped := output.FlaggedFiles(result.Findings), len(result.Coverage.Skipped)
+	lines = append(lines, "", label("coverage"), coverage+muted.Render(" · "+strings.Join(facts, " · ")),
+		ticks(width, result.Coverage.FilesScanned, flagged, skipped, topSeverityColor(result.Findings)),
+		muted.Render(fmt.Sprintf("%d read · %d flagged · %d skipped", result.Coverage.FilesScanned, flagged, skipped)))
 
 	if f, ok := r.selectedFinding(); ok {
-		lines = append(lines, "", label("selected"), severityText(f.Severity)+divider.Render(" · ")+muted.Render(f.RuleID))
+		lines = append(lines, "", label("selected"), severityText(f.Severity)+muted.Render(" · "+f.RuleID))
 		lines = append(lines, strings.Split(ansi.Wrap(f.Message, width, ""), "\n")...)
 		lines = append(lines, muted.Render(tailWithin(pathAt(f.Path, f.Line), width)))
 		if f.Remediation != "" {
@@ -251,6 +250,13 @@ func (r *review) sidebar(result model.RepoResult) string {
 		lines = lines[:height]
 	}
 	return strings.Join(lines, "\n")
+}
+
+func topSeverityColor(findings []model.Finding) color.Color {
+	if s, ok := output.TopSeverity(findings); ok {
+		return severityColor(s)
+	}
+	return theme.accent
 }
 
 func (r *review) rowDelegate() findingRows {
