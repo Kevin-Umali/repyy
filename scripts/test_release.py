@@ -75,6 +75,12 @@ elif args[:2] == ["attestation", "verify"]:
             sys.exit(1)
     if any(flag in args for flag in ("--signer-repo", "--signer-workflow", "--cert-identity-regex")):
         sys.exit(1)
+    if args[2] == "release.json" and os.getenv("UNAVAILABLE"):
+        marker = pathlib.Path(os.environ["CALL_LOG"] + ".transient")
+        if not marker.exists() or os.environ["UNAVAILABLE"] == "always":
+            marker.touch()
+            print("public good verifier is not available", file=sys.stderr)
+            sys.exit(1)
     sys.exit(int(os.environ.get("ATTEST_FAIL", "0")))
 elif args[:2] == ["api", "repos/Kevin-Umali/repyy/git/ref/tags/v1.2.3"]:
     if os.environ.get("ANNOTATED"):
@@ -185,6 +191,20 @@ exit "${COSIGN_FAIL:-0}"
             ],
             check=True,
         )
+
+    def test_verifier_outage_recovers_or_stops_before_signature_check(self):
+        self.make_release_record()
+        self.fake("sleep", "#!/bin/sh\nexit 0\n")
+        result, calls = self.gate(UNAVAILABLE="once")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(calls.count("attestation verify release.json"), 2)
+        result, calls = self.gate(UNAVAILABLE="always")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(calls.count("attestation verify release.json"), 3)
+        self.assertNotIn("cosign", calls)
+        result, calls = self.gate(ATTEST_FAIL="1")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(calls.count("attestation verify release.json"), 1)
 
     def test_new_release_record_is_attested_and_matches_tag_and_assets(self):
         self.make_release_record()

@@ -123,22 +123,6 @@ jobs:
             git merge-base --is-ancestor "$(jq -r .head_sha "$RUNNER_TEMP/resume-run.json")" origin/main
           fi
           echo "run_id=$resume" >> "$GITHUB_OUTPUT"
-      - name: Refuse to rebuild a published release
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          RELEASE_TAG: ${{ steps.source.outputs.tag }}
-          RESUME_RUN_ID: ${{ steps.resume.outputs.run_id }}
-        run: |
-          set -euo pipefail
-          if gh api "repos/$GITHUB_REPOSITORY/releases/tags/$RELEASE_TAG" > "$RUNNER_TEMP/release.json" 2> "$RUNNER_TEMP/release-error"; then
-            if jq -e '.draft == false' "$RUNNER_TEMP/release.json" >/dev/null && [[ -z "$RESUME_RUN_ID" ]]; then
-              echo 'Supply resume_run_id to reuse the published files. They cannot be rebuilt.' >&2
-              exit 1
-            fi
-          elif ! grep -q '(HTTP 404)' "$RUNNER_TEMP/release-error"; then
-            cat "$RUNNER_TEMP/release-error" >&2
-            exit 1
-          fi
 
   validate:
     name: Validate source when no complete CI result exists
@@ -166,6 +150,15 @@ jobs:
       SOURCE_SHA: ${{ needs.resolve.outputs.sha }}
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
+      # Draft visibility requires a token with push access.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts
+      - name: Require a saved build for existing release files
+        env:
+          RESUME_RUN_ID: ${{ needs.resolve.outputs.resume_run_id }}
+        run: python3 scripts/release.py check-retry "$RELEASE_TAG" ${RESUME_RUN_ID:+"$RESUME_RUN_ID"}
       - uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2
         with:
           cosign-release: "v3.0.6"
@@ -520,6 +513,7 @@ jobs:
     permissions:
       contents: read
       pull-requests: write
+      actions: write
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       SOURCE_SHA: ${{ needs.resolve.outputs.sha }}
@@ -530,6 +524,8 @@ jobs:
           gh api "repos/$GITHUB_REPOSITORY/commits/$SOURCE_SHA/pulls" --jq '.[] | select(.merged_at != null and .head.ref == "release-please--branches--main") | .number' | while read -r number; do
             gh issue edit "$number" --repo "$GITHUB_REPOSITORY" --remove-label 'autorelease: pending'
           done
+      - name: Refresh the release PR for changes merged during publication
+        run: gh workflow run release-please.yml --ref main --repo "$GITHUB_REPOSITORY"
 
   packages:
     name: Update ${{ matrix.target }}
@@ -568,3 +564,26 @@ jobs:
           GH_TOKEN: ${{ secrets.REPYY_RELEASE_TOKEN }}
           PACKAGE_TARGET: ${{ matrix.target }}
         run: python3 controller/scripts/publish-packages.py "$RELEASE_TAG" --target "$PACKAGE_TARGET" --directory manifests
+
+  recovery:
+    name: Explain how to recover
+    needs: [resolve, validate, prepare, build, attest, publish, complete-release-pr, packages]
+    if: failure()
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - name: Show recovery options
+        env:
+          COMPLETE: ${{ needs.complete-release-pr.result }}
+          PUBLISHED: ${{ needs.publish.result }}
+        run: |
+          {
+            echo "Open [Prepare release](https://github.com/$GITHUB_REPOSITORY/actions/workflows/prepare-release.yml) on main."
+            if [[ "$COMPLETE" == failure ]]; then
+              echo 'Choose **diagnose**. Resume if the PR is pending, otherwise choose **proposal**.'
+            elif [[ "$PUBLISHED" == success ]]; then
+              echo 'Choose **packages** to retry failed package jobs.'
+            else
+              echo 'Choose **diagnose**. Fix the failed check, then choose **resume**.'
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
