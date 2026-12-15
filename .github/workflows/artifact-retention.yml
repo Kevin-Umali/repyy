@@ -1,0 +1,33 @@
+name: Release artifact retention
+on:
+  schedule:
+    - cron: "27 5 * * *"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: List eligible checkpoints without deleting them
+        type: boolean
+        default: true
+
+permissions:
+  actions: write
+  contents: read
+
+jobs:
+  expire:
+    if: github.ref == 'refs/heads/main' && github.repository == 'Kevin-Umali/repyy'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts
+      - name: Expire successful release checkpoints after seven days
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          APPLY: ${{ github.event_name == 'schedule' || inputs.dry_run == false }}
+        run: |
+          set -eo pipefail
+          args=()
+          if [[ "$APPLY" == true ]]; then args+=(--apply); fi
+          python3 scripts/expire_checkpoints.py "${args[@]}" | tee -a "$GITHUB_STEP_SUMMARY"

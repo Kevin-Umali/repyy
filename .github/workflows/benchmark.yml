@@ -54,4 +54,4 @@ jobs:
           path: |
             .bench/results.json
             .bench/noise/results.json
-          retention-days: 30
+          retention-days: 7
