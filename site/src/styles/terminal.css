@@ -28,16 +28,11 @@
   --s6: 2rem;
   --s7: 3rem;
   --t-title: 1.75rem;
-  --t-section: 1.125rem;
   --t-body: 1rem;
   --t-small: 0.875rem;
   --t-tiny: 0.75rem;
-  --duration-press: 160ms;
-  --duration-medium: 350ms;
   --duration-slow: 400ms;
   --ease-out-strong: cubic-bezier(0.23, 1, 0.32, 1);
-  --ease-in-out-strong: cubic-bezier(0.77, 0, 0.175, 1);
-  --ease-linear: linear;
   color-scheme: dark;
   background: var(--bg);
 }

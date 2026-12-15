@@ -18,9 +18,3 @@ export function mountKeys(keymap) {
     action(e);
   });
 }
-
-export const jumpTo = (el) => {
-  if (!el) return;
-  el.scrollIntoView({ behavior: "instant", block: "start" });
-  if (el.id) history.replaceState(null, "", `#${el.id}`);
-};

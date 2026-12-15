@@ -4,7 +4,7 @@ import { toHTML } from "./tui-screens.js";
 const SWAP = { duration: 180, easing: "cubic-bezier(0.22, 1, 0.36, 1)" };
 const PRESS = { duration: 160, easing: "cubic-bezier(0.23, 1, 0.32, 1)" };
 
-export function mountTui(root) {
+function mountTui(root) {
   const flow = flows[root.dataset.flow];
   if (!flow) return;
   const screen = root.querySelector("[data-tui-screen]");

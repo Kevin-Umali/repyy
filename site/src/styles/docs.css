@@ -1,15 +1,7 @@
 @import "./terminal.css";
 
 :root {
-  --ink: var(--fg);
   --muted: var(--dim);
-  --quiet: var(--faint);
-  --paper: var(--bg);
-  --signal: var(--accent);
-  --line: var(--rule);
-  --radius-control: var(--radius-sm);
-  --radius-card: var(--radius);
-  --measure: 72ch;
 }
 
 h1,
@@ -682,14 +674,6 @@ ol.docs-list li::marker {
   font-family: var(--font-mono);
 }
 
-.docs-inline-link {
-  display: inline-flex;
-  align-items: center;
-  min-height: 2.75rem;
-  color: var(--accent);
-  font-size: var(--t-small);
-}
-
 .flag-grid {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1.7fr);
@@ -821,10 +805,6 @@ ol.docs-list li::marker {
   .docs-toc-links a:hover,
   .docs-breadcrumb a:hover {
     color: var(--fg);
-  }
-
-  .docs-inline-link:hover {
-    color: var(--accent);
   }
 
   .docs-footer a:hover {
