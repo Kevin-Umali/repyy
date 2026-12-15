@@ -1,4 +1,7 @@
-import releaseManifest from "../../../.release-please-manifest.json";
+import changelog from "../../CHANGELOG.md?raw";
+
+const latestVersion = changelog.match(/^## \[(\d+\.\d+\.\d+)\]/m)?.[1];
+if (!latestVersion) throw new Error("Expected a release heading like ## [1.2.3] in site/CHANGELOG.md");
 
 export const siteMetadata = {
   name: "repyy",
@@ -8,6 +11,6 @@ export const siteMetadata = {
 } as const;
 
 export const release = {
-  version: `v${releaseManifest["."]}`,
+  version: `v${latestVersion}`,
   notes: "/changelog/",
 } as const;

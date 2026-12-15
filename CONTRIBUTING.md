@@ -168,7 +168,9 @@ Squash feature and fix PRs with conventional titles (`feat:`, `fix:`, or
 `feat!:` for a breaking change). Release Please maintains one release PR on
 `release-please--branches--main`, updating `Makefile`, `site/CHANGELOG.md`,
 `cmd/repyy/main.go` (preserving the local `-dev` suffix), and
-`.release-please-manifest.json`. The site imports that manifest at build time. Review and merge that PR through protected main.
+`.release-please-manifest.json`. The site reads the first numbered release in
+`site/CHANGELOG.md` so Dokploy can build from `site/` alone. Review and merge
+that PR through protected main.
 The action only proposes PRs; the existing Release workflow creates tags and
 publishes signed, attested, verified artifacts and package manifests.
 
