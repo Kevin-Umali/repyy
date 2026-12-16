@@ -4,6 +4,13 @@ All notable changes are documented here. The project follows Semantic Versioning
 
 <!-- prettier-ignore-start -->
 
+## [0.10.1](https://github.com/Kevin-Umali/repyy/compare/v0.10.0...v0.10.1) (2026-12-16)
+
+
+### Bug Fixes
+
+* speed up scans, stabilize findings, and correct report filters ([#63](https://github.com/Kevin-Umali/repyy/issues/63)) ([6986e97](https://github.com/Kevin-Umali/repyy/commit/6986e9733ffcff69065b421e9531a3986682fd98))
+
 ## [0.10.0](https://github.com/Kevin-Umali/repyy/compare/v0.9.0...v0.10.0) (2026-12-15)
 
 
