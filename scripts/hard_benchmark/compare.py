@@ -15,6 +15,8 @@ from pathlib import Path
 
 from run import MANIFEST
 
+CACHE_HOME = Path(os.getenv("XDG_CACHE_HOME") or Path.home() / ".cache")
+DEFAULT_PINNED = Path(os.getenv("BENCH_DIR") or CACHE_HOME / "repyy/bench") / "pinned"
 FLAGS = ["--format", "json", "--detail", "all", "--progress", "quiet", "--fail-on", "critical", "--timeout", "60m"]
 
 
@@ -67,7 +69,7 @@ def main():
     parser.add_argument("--baseline", required=True, type=Path)
     parser.add_argument("--candidate", required=True, type=Path)
     parser.add_argument("--floor", type=Path, help="optional experimental build that bypasses scanContent")
-    parser.add_argument("--pinned", type=Path, default=Path(".bench/pinned"))
+    parser.add_argument("--pinned", type=Path, default=DEFAULT_PINNED)
     parser.add_argument("--runs", type=int, default=7)
     parser.add_argument("--equivalent", action="store_true",
                         help="require identical complete reports apart from timestamps and elapsed times")

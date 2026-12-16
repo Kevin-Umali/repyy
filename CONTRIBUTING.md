@@ -74,7 +74,12 @@ Run `make bench` for the offline fixture check. It writes the 91 cases from
 temporary directories. One Repyy process scans all 121 using its embedded intelligence.
 Building the CLI for the first time requires the Go modules in `go.mod`.
 
-The terminal shows a summary and any failures. Inspect `.bench/results.json` for each case's
+Local runs store results and pinned checkouts in `${XDG_CACHE_HOME:-$HOME/.cache}/repyy/bench`
+so scanning this repository does not include benchmark inputs. Set `BENCH_DIR` to override this location.
+Use `make bench-noise BENCH_DIR=.bench` to reuse an existing checkout. Existing `.bench`
+directories remain in scope for scans. CI uses `benchmark-results` for both checks and artifact upload.
+
+The terminal shows a summary and any failures. Inspect `results.json` in the benchmark directory for each case's
 findings and coverage. The check requires complete coverage even when the expected rule fires.
 At baseline `51ec5a2`, `obfuscator-io` detects the expected behavior and reports a skipped dynamic
 string-table rotation. This case fails the coverage check.
@@ -86,12 +91,12 @@ path, and line. Add a detection fixture and a benign control with each new detec
 To reproduce a shuffled scan, use the recorded seed with the built CLI. For example,
 
 ```sh
-python3 scripts/hard_benchmark/run.py --binary bin/repyy --work .bench fixtures config --check --seed 42
+python3 scripts/hard_benchmark/run.py --binary bin/repyy --work "${XDG_CACHE_HOME:-$HOME/.cache}/repyy/bench" fixtures config --check --seed 42
 ```
 
 Run `make bench-noise` to scan the eight clean repositories pinned in
 `scripts/hard_benchmark/corpus.json`. This command fetches missing checkouts, enforces the
-`max_high` budget, and writes scan times and counts to `.bench/noise/results.json`.
+`max_high` budget, and writes scan times and counts to `noise/results.json` in the benchmark directory.
 The Benchmark workflow runs both checks on pull requests that touch detection code.
 
 ### Update the web rule catalog

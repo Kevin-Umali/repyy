@@ -10,7 +10,7 @@ import subprocess
 import tempfile
 import time
 
-from compare import FLAGS, MANIFEST, check_checkout, percentiles
+from compare import DEFAULT_PINNED, FLAGS, MANIFEST, check_checkout, percentiles
 
 
 def insert_at(text, anchor, fragment, *, after=False):
@@ -74,7 +74,7 @@ def sample(binary, target, cache):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--source", required=True, type=Path)
-    parser.add_argument("--pinned", type=Path, default=Path(".bench/pinned"))
+    parser.add_argument("--pinned", type=Path, default=DEFAULT_PINNED)
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--runs", type=int, default=5)
     args = parser.parse_args()
