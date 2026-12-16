@@ -6,7 +6,7 @@ const htmlScript = `(() => {
   const controls = [...document.querySelectorAll('[data-filter]')];
 	const empty = document.querySelector('[data-empty]');
   const apply = () => {
-    const values = Object.fromEntries(controls.map((el) => [el.dataset.filter, el.value.toLowerCase()]));
+    const values = Object.fromEntries(controls.map((el) => [el.dataset.filter, el.dataset.filter === 'search' ? el.value.toLowerCase() : el.value]));
     let visible = 0;
     for (const card of cards) {
       const matches = (!values.search || card.dataset.search.includes(values.search)) &&

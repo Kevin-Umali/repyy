@@ -135,10 +135,6 @@ func sortFindings(findings []model.Finding, groupBy string) {
 			if left.RuleID != right.RuleID {
 				return left.RuleID < right.RuleID
 			}
-		default:
-			if left.Disposition.Rank() != right.Disposition.Rank() {
-				return left.Disposition.Rank() > right.Disposition.Rank()
-			}
 		}
 		if left.Severity.Rank() != right.Severity.Rank() {
 			return left.Severity.Rank() > right.Severity.Rank()
@@ -169,7 +165,7 @@ func findingGroup(f model.Finding, groupBy string) string {
 	case "rule":
 		return f.RuleID
 	default:
-		return string(f.Disposition)
+		return string(f.Severity)
 	}
 }
 
