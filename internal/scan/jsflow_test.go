@@ -26,7 +26,10 @@ func TestJSAxiosFlowCompletesLargeOrdinarySource(t *testing.T) {
 	for run := 0; run < 3; run++ {
 		coverage := model.Coverage{Complete: true}
 		var findings []model.Finding
-		scanner.scanJSAxiosFlow(t.Context(), "source.js", []byte(source.String()), func(f model.Finding) { findings = append(findings, f) }, &coverage)
+		// Keep the production work limit. Race instrumentation can take longer
+		// than the emergency deadline, which has a separate test below.
+		budget := newJSAnalysisBudget(t.Context(), "flow", jsFlowMaxWork, time.Minute)
+		scanner.scanJSAxiosFlowWithBudget("source.js", []byte(source.String()), func(f model.Finding) { findings = append(findings, f) }, &coverage, budget)
 		if !coverage.Complete || len(findings) != 24 {
 			t.Fatalf("run %d lost supported Axios flows: %+v; %d findings", run, coverage, len(findings))
 		}

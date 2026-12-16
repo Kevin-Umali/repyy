@@ -229,14 +229,14 @@ func TestLiteralDecoderCompletesLargeOrdinarySource(t *testing.T) {
 	t.Parallel()
 	source := []byte("const colors = [\"blue\", \"green\"];\n" + strings.Repeat("console.log(value);\n", 13500) + "const color = colors[0];")
 	for run := 0; run < 3; run++ {
-		values, limited := decodeJS("source.js", source)
+		values, limited := decodeJSWithBudget("source.js", source, time.Minute)
 		if limited != "" || len(values) != 0 {
 			t.Fatalf("run %d changed ordinary source coverage: %q %+v", run, limited, values)
 		}
 	}
 	// Unrelated code must not hide a recoverable indicator at the end of the file.
 	source = append(source, []byte(`const marker = '\x2essh\x2fid_rsa';`)...)
-	values, limited := decodeJS("source.js", source)
+	values, limited := decodeJSWithBudget("source.js", source, time.Minute)
 	if limited != "" || len(values) != 1 || values[0].value != ".ssh/id_rsa" {
 		t.Fatalf("large source lost literal recovery: %q %+v", limited, values)
 	}
