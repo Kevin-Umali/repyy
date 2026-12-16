@@ -147,11 +147,11 @@ func runHome(stdout io.Writer, version string) (int, error) {
 		}
 		report, err := loadTUIReport(path)
 		return report, "", err
-	}}, func(ctx context.Context, path string, onComplete func()) (model.Report, string, error) {
+	}, Scan: func(ctx context.Context, path string, onComplete func(), onProgress func(int, int64)) (model.Report, string, error) {
 		selected := opts
 		selected.targets = []string{path}
-		return executeScan(ctx, selected, version, nil, onComplete)
-	})
+		return executeScan(ctx, selected, version, nil, &scanObserver{complete: onComplete, update: onProgress})
+	}}, nil)
 	if err != nil {
 		return scanErrorCode(err), err
 	}

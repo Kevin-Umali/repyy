@@ -33,11 +33,15 @@ type Options struct {
 	Home         bool
 	PromptTarget bool
 	OpenReport   LoadReport
+	Scan         LoadScan
 	Export       func(report model.Report, format, path string) error
 }
 
 // LoadReport scans targets or reads a saved report. Each finished scan calls onComplete.
 type LoadReport func(ctx context.Context, selectedPath string, onComplete func()) (model.Report, string, error)
+
+// LoadScan reports aggregate file and byte counts while repositories are scanned.
+type LoadScan func(ctx context.Context, selectedPath string, onComplete func(), onProgress func(files int, bytes int64)) (model.Report, string, error)
 
 func IsTerminal(file *os.File) bool {
 	return file != nil && os.Getenv("TERM") != "dumb" && term.IsTerminal(file.Fd())
@@ -110,6 +114,8 @@ type loadTask struct {
 	done      chan struct{}
 	cancel    context.CancelFunc
 	completed atomic.Int64
+	files     atomic.Int64
+	bytes     atomic.Int64
 	result    loadResult
 }
 
@@ -220,6 +226,8 @@ func (m *session) startLoad(path string) tea.Cmd {
 	ctx, cancel := context.WithCancel(m.ctx)
 	task := &loadTask{done: make(chan struct{}), cancel: cancel}
 	load := m.load
+	scan := m.opts.Scan
+	openingReport := m.openingReport
 	if m.opts.Home && m.openingReport {
 		load = m.opts.OpenReport
 	}
@@ -234,7 +242,15 @@ func (m *session) startLoad(path string) tea.Cmd {
 	go func() {
 		defer close(task.done)
 		defer cancel()
-		task.result.report, task.result.notice, task.result.err = load(ctx, path, func() { task.completed.Add(1) })
+		complete := func() { task.completed.Add(1) }
+		if scan != nil && !openingReport {
+			task.result.report, task.result.notice, task.result.err = scan(ctx, path, complete, func(files int, bytes int64) {
+				task.files.Store(int64(files))
+				task.bytes.Store(bytes)
+			})
+		} else {
+			task.result.report, task.result.notice, task.result.err = load(ctx, path, complete)
+		}
 	}()
 	wait := func() tea.Msg {
 		<-task.done

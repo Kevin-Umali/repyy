@@ -2,10 +2,12 @@ package tui
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
 
+	"charm.land/bubbles/v2/list"
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 
@@ -27,12 +29,14 @@ func TestCancelWaitsForScanCleanup(t *testing.T) {
 			close(cleanup)
 		}
 	})
-	s := newSession(ctx, Options{Targets: 1}, func(ctx context.Context, _ string, _ func()) (model.Report, string, error) {
+	s := newSession(ctx, Options{Targets: 1, Scan: func(ctx context.Context, _ string, _ func(), update func(int, int64)) (model.Report, string, error) {
+		update(1, 1024)
 		<-ctx.Done()
+		update(2, 2048)
 		close(cancelled)
 		<-cleanup
 		return model.Report{}, "", ctx.Err()
-	})
+	}}, nil)
 	s.Init()
 	_, quit := s.Update(tea.KeyPressMsg{Code: 'q', Text: "q"})
 	if quit != nil {
@@ -63,6 +67,123 @@ func TestCancelWaitsForScanCleanup(t *testing.T) {
 	}
 	if _, ok := quit().(tea.QuitMsg); !ok {
 		t.Fatal("cancelled work did not return a quit message")
+	}
+}
+
+func TestScanShowsFileAndByteProgressBeforeRepositoryCompletes(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	updated := make(chan struct{})
+	finish := make(chan struct{})
+	presentation := output.DefaultOptions()
+	presentation.MinSeverity = model.SeverityCritical
+	s := newSession(ctx, Options{Targets: 1, Presentation: presentation, Scan: func(ctx context.Context, _ string, complete func(), update func(int, int64)) (model.Report, string, error) {
+		update(42, 5*1024*1024)
+		close(updated)
+		select {
+		case <-ctx.Done():
+			return model.Report{}, "", ctx.Err()
+		case <-finish:
+			complete()
+			return model.Report{Results: []model.RepoResult{{Findings: []model.Finding{finding("HIGH", model.SeverityHigh, "a.js", 1)}}}}, "", nil
+		}
+	}}, nil)
+	s.Init()
+	t.Cleanup(func() { cancel(); <-s.task.done })
+	select {
+	case <-updated:
+	case <-time.After(2 * time.Second):
+		t.Fatal("scan did not publish progress")
+	}
+	view := ansi.Strip(s.View().Content)
+	if !strings.Contains(view, "42 files scanned") || !strings.Contains(view, "5.0 MiB") || strings.Contains(view, "0%") {
+		t.Fatalf("single-repository progress did not show scanned work: %q", view)
+	}
+	if got := s.terminalProgress(); got.State != tea.ProgressBarIndeterminate {
+		t.Fatalf("single repository has no known completion percentage: %+v", got)
+	}
+	select {
+	case <-s.task.done:
+		t.Fatal("progress was only displayed after completion")
+	default:
+	}
+	close(finish)
+	select {
+	case <-s.task.done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("scan did not finish")
+	}
+	s.Update(s.task.result)
+	if s.phase != ready || len(s.review.findings.Items()) != 0 || len(s.report.Results[0].Findings) != 1 || s.report.Results[0].Findings[0].Severity != model.SeverityHigh {
+		t.Fatal("scan progress changed the full report used for exit policy")
+	}
+}
+
+func TestWheelDuringLiveSearchKeepsResultsInBounds(t *testing.T) {
+	t.Parallel()
+	var findings []model.Finding
+	for i := range 40 {
+		findings = append(findings, finding(fmt.Sprintf("RULE-%02d", i), model.SeverityHigh, "file.js", i+1))
+	}
+	findings[39].Message = "needle"
+	s := reviewSession(t, findings...)
+	press(s, "/")
+	cmd := press(s, "needle")
+	for range 40 {
+		s.Update(tea.MouseWheelMsg{Button: tea.MouseWheelDown})
+	}
+	var deliverMatches func(tea.Cmd) bool
+	deliverMatches = func(cmd tea.Cmd) bool {
+		if cmd == nil {
+			return false
+		}
+		switch msg := cmd().(type) {
+		case list.FilterMatchesMsg:
+			s.Update(msg)
+			return true
+		case tea.BatchMsg:
+			for _, child := range msg {
+				if deliverMatches(child) {
+					return true
+				}
+			}
+		}
+		return false
+	}
+	if !deliverMatches(cmd) {
+		t.Fatal("search did not produce matches")
+	}
+	if got := ansi.Strip(s.View().Content); !strings.Contains(got, "needle") {
+		t.Fatalf("search result was not rendered: %q", got)
+	}
+	press(s, "enter")
+	for range 40 {
+		s.Update(tea.MouseWheelMsg{Button: tea.MouseWheelDown})
+	}
+	if s.review.findings.Index() != 0 || len(s.review.findings.VisibleItems()) != 1 {
+		t.Fatalf("wheel moved beyond the single matching finding: index=%d matches=%d filter=%q", s.review.findings.Index(), len(s.review.findings.VisibleItems()), s.review.findings.FilterValue())
+	}
+	s.View()
+}
+
+func TestHiddenFindingsHintMatchesAvailableDisplayControls(t *testing.T) {
+	t.Parallel()
+	info := finding("INFO", model.SeverityHigh, "info.js", 1)
+	info.Disposition = model.DispositionInformational
+	s := reviewSession(t, finding("REVIEW", model.SeverityHigh, "review.js", 1), info)
+	view := ansi.Strip(s.View().Content)
+	if !strings.Contains(view, "1 hidden by display options") || strings.Contains(view, "f to show") {
+		t.Fatalf("hidden informational finding has misleading guidance: %q", view)
+	}
+	s.review.presentation.MinConfidence = model.ConfidenceHigh
+	lowConfidence := finding("LOW-CONFIDENCE", model.SeverityHigh, "low.js", 1)
+	lowConfidence.Confidence = model.ConfidenceLow
+	s.review.report.Results[0].Findings = []model.Finding{lowConfidence}
+	s.review.selectRepo(0)
+	view = ansi.Strip(s.View().Content)
+	if !strings.Contains(view, "--min-confidence low") || strings.Contains(view, "Press f to lower") {
+		t.Fatalf("confidence filter has misleading guidance: %q", view)
 	}
 }
 

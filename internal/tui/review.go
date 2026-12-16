@@ -226,6 +226,13 @@ func (r *review) update(msg tea.Msg) tea.Cmd {
 	switch r.pane {
 	case findingsPane:
 		r.findings, cmd = r.findings.Update(msg)
+		if _, ok := msg.(list.FilterMatchesMsg); ok {
+			// Bubbles replaces matches without refreshing pagination. A smaller
+			// result set must not leave the cursor or page beyond its bounds.
+			index := min(r.findings.Index(), max(0, len(r.findings.VisibleItems())-1))
+			r.findings.SetSize(r.findings.Width(), r.findings.Height())
+			r.findings.Select(index)
+		}
 	case detailPane, coveragePane, handoffPane:
 		r.detail, cmd = r.detail.Update(msg)
 	case locationsPane:
