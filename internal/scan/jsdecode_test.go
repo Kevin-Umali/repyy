@@ -5,7 +5,27 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/Kevin-Umali/repyy/internal/model"
 )
+
+func decodeJS(path string, data []byte) ([]jsRecovered, string) {
+	return decodeJSContext(context.Background(), path, data)
+}
+
+func decodeJSContext(ctx context.Context, path string, data []byte) ([]jsRecovered, string) {
+	return decodeJSWithinBudget(path, data, newJSAnalysisBudget(ctx, "decoder", jsDecodeMaxWork, jsEmergencyTimeout))
+}
+
+func decodeJSWithBudget(path string, data []byte, timeout time.Duration) ([]jsRecovered, string) {
+	return decodeJSWithinBudget(path, data, newJSAnalysisBudget(context.Background(), "decoder", jsDecodeMaxWork, timeout))
+}
+
+func jsDecodeRotatedTable(data []byte, deadline time.Time) ([]jsRecovered, string) {
+	budget := newJSAnalysisBudget(context.Background(), "decoder", jsDecodeMaxWork, jsEmergencyTimeout)
+	budget.deadline = deadline
+	return jsDecodeRotatedTableWithinBudget(data, budget)
+}
 
 func TestLiteralDecoderIgnoresUnrelatedTableOperations(t *testing.T) {
 	t.Parallel()
@@ -203,4 +223,62 @@ func TestRotatedLiteralDecodeRetainsSourceLocation(t *testing.T) {
 		return
 	}
 	t.Fatalf("statically reconstructed benign marker was missed: %+v", findings)
+}
+
+func TestLiteralDecoderCompletesLargeOrdinarySource(t *testing.T) {
+	t.Parallel()
+	source := []byte("const colors = [\"blue\", \"green\"];\n" + strings.Repeat("console.log(value);\n", 13500) + "const color = colors[0];")
+	for run := 0; run < 3; run++ {
+		values, limited := decodeJS("source.js", source)
+		if limited != "" || len(values) != 0 {
+			t.Fatalf("run %d changed ordinary source coverage: %q %+v", run, limited, values)
+		}
+	}
+	// Unrelated code must not hide a recoverable indicator at the end of the file.
+	source = append(source, []byte(`const marker = '\x2essh\x2fid_rsa';`)...)
+	values, limited := decodeJS("source.js", source)
+	if limited != "" || len(values) != 1 || values[0].value != ".ssh/id_rsa" {
+		t.Fatalf("large source lost literal recovery: %q %+v", limited, values)
+	}
+}
+
+func TestLiteralDecoderRetainsValuesAtWorkLimit(t *testing.T) {
+	t.Parallel()
+	source := []byte(`const marker = '\x2essh\x2fid_rsa';` + strings.Repeat("console.log(value);\n", 100))
+	budget := newJSAnalysisBudget(context.Background(), "decoder", 2*len(source), time.Minute)
+	values, limited := decodeJSWithinBudget("source.js", source, budget)
+	if !strings.Contains(limited, "decoder work limit") || len(values) != 1 || values[0].value != ".ssh/id_rsa" {
+		t.Fatalf("work exhaustion lost earlier recovery or reported complete: %q %+v", limited, values)
+	}
+}
+
+func TestLiteralDecoderCancellationAndEmergencyDeadline(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	values, limited := decodeJSContext(ctx, "source.js", []byte(`const marker = '\x2essh';`))
+	if len(values) != 0 || !strings.Contains(limited, "context canceled") {
+		t.Fatalf("canceled analysis continued: %q %+v", limited, values)
+	}
+	values, limited = decodeJSWithBudget("source.js", []byte(`const marker = '\x2essh';`), -time.Second)
+	if len(values) != 0 || !strings.Contains(limited, "emergency time limit") {
+		t.Fatalf("emergency deadline was ignored: %q %+v", limited, values)
+	}
+}
+
+func TestLiteralDecoderParseLimitKeepsFinding(t *testing.T) {
+	t.Parallel()
+	source := []byte(`const marker = '\x2essh\x2fid_rsa'; const table = ['value'];` + strings.Repeat("a=b;\n", jsDecodeMaxValues+1))
+	coverage := model.Coverage{Complete: true}
+	var findings []model.Finding
+	New(Options{}).scanJSDecoded(t.Context(), "source.js", source, func(f model.Finding) { findings = append(findings, f) }, &coverage)
+	if coverage.Complete || len(coverage.Skipped) != 1 || !strings.Contains(coverage.Skipped[0], "alias limit") {
+		t.Fatalf("parse limit was reported complete: %+v", coverage)
+	}
+	for _, finding := range findings {
+		if finding.RuleID == "DECODE-001" && len(finding.ContributingRuleIDs) == 1 && finding.ContributingRuleIDs[0] == "CRED-001" {
+			return
+		}
+	}
+	t.Fatalf("parse limit discarded a recovered indicator: %+v", findings)
 }

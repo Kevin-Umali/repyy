@@ -877,6 +877,7 @@ func TestCorrelationsRetainOnlyContributingRulesAndLocations(t *testing.T) {
 	writeFixture(t, root, "README.md", "fixture\n")
 	writeFixture(t, root, "LICENSE", "fixture\n")
 	writeFixture(t, root, "chain.js", "const socket = new WebSocket(endpoint);\nreadFileSync('.env');\nspawn('node', args);\n")
+	writeFixture(t, root, "split.js", "new WebSocket\n(endpoint);\nspawn('node', args);\n")
 	writeFixture(t, root, "quoted.js", "const example = 'new WebSocket(endpoint)';\nspawn('node', args);\n")
 	_, findings := New(Options{}).Scan(context.Background(), root)
 	collection, ok := ruleFinding(findings, "COMBO-001")
@@ -887,10 +888,17 @@ func TestCorrelationsRetainOnlyContributingRulesAndLocations(t *testing.T) {
 	if !ok || fetchExecute.Path != "chain.js" || strings.Join(fetchExecute.ContributingRuleIDs, ",") != "EXEC-002,EXFIL-001" || len(fetchExecute.Locations) != 2 {
 		t.Fatalf("unexpected execution correlation: %+v", fetchExecute)
 	}
+	split := false
 	for _, finding := range findings {
+		if finding.RuleID == "COMBO-002" && finding.Path == "split.js" {
+			split = true
+		}
 		if finding.RuleID == "COMBO-002" && finding.Path == "quoted.js" {
 			t.Fatalf("quoted example created a correlation: %+v", finding)
 		}
+	}
+	if !split {
+		t.Fatal("multiline WebSocket call lost its correlation")
 	}
 }
 
@@ -1126,4 +1134,71 @@ func TestBuiltinRuleCopiesCanBeEditedIndependently(t *testing.T) {
 		return
 	}
 	t.Fatal("expected a built-in path-scoped rule")
+}
+
+func TestTextSampleStraddlesUTF8Character(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct{ path, char string }{
+		{"main.py", "é"}, {"build.kts", "日"}, {"types.hpp", "🦉"}, {"snippet.lua", "日"}, {"guide.md", "é"},
+	} {
+		t.Run(tc.path, func(t *testing.T) {
+			root := t.TempDir()
+			prefix := strings.Repeat("x\n", 4095) + " "
+			writeFixture(t, root, tc.path, prefix+tc.char+"\napiKey = \"your-api-key-here\"\n")
+			coverage, findings := New(Options{}).Scan(t.Context(), root)
+			if !coverage.Complete || !hasRule(findings, "SECRET-003") {
+				t.Fatalf("valid source was skipped: %+v", coverage)
+			}
+			writeFixture(t, root, tc.path, prefix+tc.char[:1])
+			coverage, _ = New(Options{}).Scan(t.Context(), root)
+			if coverage.Complete {
+				t.Fatal("truncated character at EOF was accepted")
+			}
+		})
+	}
+}
+
+func TestMixedLineMatches(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, body, rule string
+		line, end, count int
+	}{
+		{"comment first", "// window.open('/docs')\nwindow.open\n ('/docs')", "EXEC-003", 2, 3, 1},
+		{"multiline first", "window.open\r\n ('/docs')\r\nwindow.open(a); window.open(b);", "EXEC-003", 1, 2, 3},
+		{"single first", "window.open(a); window.open(b);\nwindow.open\n ('/docs')", "EXEC-003", 2, 3, 3},
+		{"encoding first", "Buffer.from(id).toString('hex');\nBuffer.from\n (data, 'base64');", "OBFS-002", 2, 3, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			writeFixture(t, root, "app.js", tc.body)
+			_, fs := New(Options{}).Scan(t.Context(), root)
+			for _, f := range fs {
+				if f.RuleID != tc.rule || f.Context != "executable" || f.Occurrences != tc.count {
+					continue
+				}
+				for _, loc := range f.Locations {
+					if loc.StartLine == tc.line && loc.EndLine == tc.end && f.Line == f.Locations[0].StartLine {
+						return
+					}
+				}
+			}
+			t.Fatalf("missing or duplicated match: %+v", fs)
+		})
+	}
+}
+
+func TestCancelDuringContentScan(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	var found []string
+	coverage := model.Coverage{Complete: true}
+	New(Options{}).scanContent(ctx, "app.py", []byte("eval(a)\n"+strings.Repeat("eval(b)\n", 4096)), 0, func(f model.Finding) {
+		found = append(found, f.RuleID)
+		cancel()
+	}, &coverage)
+	if len(found) == 0 || len(found) >= 4097 {
+		t.Fatalf("cancellation after first match left %d findings", len(found))
+	}
 }

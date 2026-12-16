@@ -186,7 +186,8 @@ https://github.com/org/assignment-b</pre
             <code>--jobs N</code><span>Concurrent repositories, 1–128; default <code>4</code>. Docker caps effective concurrency at 4.</span>
             <code>--cache-dir PATH</code><span>
               Reuse file analysis across host scans on Unix. Choose a private directory outside every scan target. Repyy checks file contents on each scan.
-              The cache is off by default.
+              After a scan finishes walking the repository, it can reuse completed files even if other files were skipped.
+              Each new scan retries incomplete files. Cancelled scans leave the previous cache intact. The cache is off by default.
             </span>
             <code>--config PATH</code
             ><span>Load a reviewed version-1 YAML file with custom rules and suppressions. See <a href="../configuration/">configuration</a>.</span>

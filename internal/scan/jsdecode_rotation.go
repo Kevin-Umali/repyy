@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"strconv"
 	"strings"
-	"time"
 	"unicode/utf8"
 )
 
@@ -24,17 +23,20 @@ type jsRotationParser struct {
 	names  map[string]bool
 }
 
-func jsRotationTokens(data []byte, deadline time.Time) ([]jsRotationToken, string) {
+func jsRotationTokens(data []byte, budget *jsAnalysisBudget) ([]jsRotationToken, string) {
 	if len(data) > jsDecodeMaxLiteral {
 		return nil, "JavaScript decoder rotation-byte limit"
+	}
+	if limited := budget.check(2 * len(data)); limited != "" {
+		return nil, limited
 	}
 	if !utf8.Valid(data) {
 		return nil, "unsupported JavaScript string-table rotation"
 	}
 	var tokens []jsRotationToken
 	for i := 0; i < len(data); {
-		if time.Now().After(deadline) {
-			return nil, "JavaScript decoder time limit"
+		if limited := budget.check(0); limited != "" {
+			return nil, limited
 		}
 		if len(tokens) >= jsDecodeMaxValues {
 			return nil, "JavaScript decoder rotation-token limit"
@@ -160,8 +162,8 @@ func jsRotationInteger(text string) (uint64, bool) {
 	return number, err == nil
 }
 
-func jsDecodeRotatedTable(data []byte, deadline time.Time) ([]jsRecovered, string) {
-	tokens, limited := jsRotationTokens(data, deadline)
+func jsDecodeRotatedTableWithinBudget(data []byte, budget *jsAnalysisBudget) ([]jsRecovered, string) {
+	tokens, limited := jsRotationTokens(data, budget)
 	if limited != "" {
 		return nil, limited
 	}
@@ -229,8 +231,8 @@ func jsDecodeRotatedTable(data []byte, deadline time.Time) ([]jsRecovered, strin
 	var decoded strings.Builder
 	result.method = "static rotated string-table lookup"
 	for p.ok {
-		if time.Now().After(deadline) {
-			return nil, "JavaScript decoder time limit"
+		if limited := budget.check(0); limited != "" {
+			return nil, limited
 		}
 		if p.at >= len(tokens) {
 			p.ok = false
@@ -281,8 +283,8 @@ func jsDecodeRotatedTable(data []byte, deadline time.Time) ([]jsRecovered, strin
 		p.need(")")
 	}
 	p.need(";")
-	if time.Now().After(deadline) {
-		return nil, "JavaScript decoder time limit"
+	if limited := budget.check(0); limited != "" {
+		return nil, limited
 	}
 	if !p.ok || p.at != len(tokens) {
 		return nil, "unsupported JavaScript literal expression or dynamic string-table rotation"

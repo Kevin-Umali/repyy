@@ -9,7 +9,7 @@ import (
 )
 
 // BuiltinRulesVersion identifies the behavioral rule revision.
-const BuiltinRulesVersion = "2026.12.04"
+const BuiltinRulesVersion = "2026.12.16"
 
 const decodingPattern = `(?i)(atob\s*\(|unescape\s*\(|fromCharCode\s*\(|Buffer\.from\s*\(|bytes\.fromhex\s*\(|base64\.(b64decode|decodebytes)|pack\s*\(\s*["']H\*)`
 
@@ -33,7 +33,7 @@ var compiledBuiltinRules = sync.OnceValue(func() []Rule {
 	const review = "Inspect the surrounding code and remove the behavior if it is not essential."
 	const block = "Do not run the repository. Verify the source and intent in an isolated environment."
 	rules := []Rule{
-		{ID: "EXEC-001", Category: "dynamic-execution", Severity: model.SeverityHigh, Confidence: model.ConfidenceMedium, Description: "Dynamic code execution primitive", Pattern: `((?i:\beval)\s*\(|(?:^|[^.\w$])exec\s*\(|\.constructor\s*\.\s*constructor\b|\bnew\s+Function\s*\(|\bFunction\s*\(|\bexecScript\s*\(|\bvm\.(runInNewContext|runInThisContext)|\bnew\s+vm\.Script\s*\()`, Remediation: review},
+		{ID: "EXEC-001", Category: "dynamic-execution", Severity: model.SeverityHigh, Confidence: model.ConfidenceMedium, Description: "Dynamic code execution primitive", Pattern: `((?i:\beval)\s*\(|(?:(?m:^)|[^.\w$\r\n])exec\s*\(|\.constructor\s*\.\s*constructor\b|\bnew\s+Function\s*\(|\bFunction\s*\(|\bexecScript\s*\(|\bvm\.(runInNewContext|runInThisContext)|\bnew\s+vm\.Script\s*\()`, Remediation: review},
 		{ID: "EXEC-002", Category: "process-execution", Severity: model.SeverityHigh, Confidence: model.ConfidenceMedium, Description: "Operating-system command execution", Pattern: `(?i)(\b(?:execSync|execFileSync|execFile|spawnSync|spawn)\s*\(|\bchild_process\.(?:exec|execSync|execFile|execFileSync|spawn|spawnSync)\s*\(|Runtime\.getRuntime\(\)\.exec|ProcessBuilder\s*\(|subprocess\.(run|Popen|call)|os\.system\s*\(|__import__\s*\([^)]*\)\s*\.\s*(?:system|popen|Popen|run|call|spawn|check_output)\s*\(|Kernel\.(system|exec)\s*\()`, Remediation: review},
 		{ID: "EXEC-004", Category: "process-capability", Severity: model.SeverityLow, Confidence: model.ConfidenceMedium, Description: "Process-execution API is imported", Pattern: `(?i)(from\s+["']node:child_process["']|require\s*\(\s*["'](?:node:)?child_process["']\s*\)|from\s+subprocess\s+import|import\s+subprocess\b)`, Globs: []string{"*.js", "*.cjs", "*.mjs", "*.jsx", "*.ts", "*.tsx", "*.py"}, Remediation: "Confirm that every process invocation uses fixed commands and arguments."},
 		{ID: "EXEC-005", Category: "encoded-execution", Severity: model.SeverityCritical, Confidence: model.ConfidenceHigh, Description: "PowerShell executes an encoded command", Pattern: `(?i)(?:powershell|pwsh)(?:\.exe)?[^\n]{0,240}\s-(?:e|en|enc|enco|encod|encode|encoded|encodedc|encodedco|encodedcom|encodedcomm|encodedcomma|encodedcomman|encodedcommand)\b`, Remediation: block},

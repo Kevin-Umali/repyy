@@ -157,7 +157,8 @@ const guide = getGuide("coverage");
               <b role="rowheader">Correlations</b
               ><span role="cell"
                 >Behavior chains require distinct actionable signals from executable code. Imports, generated examples, and low-confidence matches cannot create
-                a high-confidence chain alone.</span
+                a high-confidence chain alone. A simple, unused <code>GITHUB_ACTIONS</code> assignment is informational.
+                An execution guard that reads the flag can still contribute to a finding.</span
               >
             </div>
             <div role="row">
@@ -179,7 +180,9 @@ const guide = getGuide("coverage");
             <div role="row">
               <b role="rowheader">Noise exclusions</b
               ><span role="cell"
-                >Long-line and entropy checks skip lockfiles, source maps, and known generated output; entropy must be near an execution primitive.</span
+                >Long-line and entropy checks skip lockfiles, source maps, and known generated output. Entropy must be near an execution primitive.
+                The scanner distinguishes Rust <code>std::thread::spawn</code> from a process launch and recognizes simple
+                <code>Buffer.from</code> conversions to hex or Base64 as encoding.</span
               >
             </div>
             <div role="row">

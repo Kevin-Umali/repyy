@@ -104,6 +104,11 @@ func (r Rule) matchesWhole(folded *foldedText) bool {
 	}
 	for _, branch := range r.branches {
 		if branch.admitsFile(folded) {
+			// Unicode normalization can change character classes and word
+			// boundaries. Keep literal checks, then match the original text.
+			if folded.unicodeFold {
+				return true
+			}
 			// Fall back to the original rule if its derived matcher exceeds a
 			// regexp compiler limit.
 			if re := branch.foldedRE(); re == nil || re.Match(folded.data) {

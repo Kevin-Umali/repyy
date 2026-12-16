@@ -278,12 +278,12 @@ func (cache *fileCache) remember(rel, digest string, mode os.FileMode, step *wal
 // Each writer publishes a complete independent index atomically. Concurrent
 // scans need no lock: even an older winning writer must pass fresh content,
 // mode, and detector-identity validation on the next scan.
-func (cache *fileCache) finish(ctx context.Context, complete bool) {
+func (cache *fileCache) finish(ctx context.Context, walkFinished bool) {
 	if cache == nil {
 		return
 	}
 	defer cache.root.Close()
-	if !complete || ctx.Err() != nil || (!cache.dirty && len(cache.index.Files) == len(cache.previous)) {
+	if !walkFinished || ctx.Err() != nil || (!cache.dirty && len(cache.index.Files) == len(cache.previous)) {
 		return
 	}
 	payload, err := json.Marshal(cache.index)

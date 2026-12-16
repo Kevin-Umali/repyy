@@ -116,7 +116,7 @@ func (s *Scanner) scanGitMetadata(ctx context.Context, root, gitRel string, file
 				add(f)
 			}
 		}
-		s.scanContent(path, data, mode, add, coverage)
+		s.scanContent(ctx, path, data, mode, add, coverage)
 	}
 	for _, rel := range []string{"config", "config.worktree", filepath.Join("info", "attributes")} {
 		read(rel, false)
