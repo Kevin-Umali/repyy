@@ -13,6 +13,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -244,8 +245,8 @@ func normalizeAndValidateReport(report *model.Report) error {
 			}
 			locationsStored += len(finding.Locations)
 		}
-		if locationsTruncated {
-			result.Coverage.Warnings = append(result.Coverage.Warnings, "finding location detail was truncated by report limits; occurrence totals remain complete")
+		if locationsTruncated && !slices.Contains(result.Coverage.Warnings, model.LocationLimitWarning) {
+			result.Coverage.Warnings = append(result.Coverage.Warnings, model.LocationLimitWarning)
 		}
 		if result.Error != "" && result.Coverage.Complete {
 			return fmt.Errorf("result %d claims complete coverage despite a scan error", resultIndex)

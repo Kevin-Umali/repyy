@@ -186,4 +186,14 @@ func TestReportConversionReappliesLocationLimits(t *testing.T) {
 	if len(finding.Locations) != model.MaxLocationsPerFinding || finding.LocationsOmitted != 2 || finding.Occurrences != model.MaxLocationsPerFinding+2 || !report.Results[0].Coverage.Complete || len(report.Results[0].Coverage.Warnings) == 0 {
 		t.Fatalf("unexpected normalized report: %+v coverage=%+v", finding, report.Results[0].Coverage)
 	}
+	omitted := finding
+	omitted.Path, omitted.Locations, omitted.LocationsOmitted = "later.js", nil, 1
+	report.Results[0].Findings = append(report.Results[0].Findings, omitted)
+	report.Results[0].Findings[0].Locations = locations
+	if err := normalizeAndValidateReport(&report); err != nil {
+		t.Fatal(err)
+	}
+	if len(report.Results[0].Coverage.Warnings) != 1 || len(report.Results[0].Findings[1].Locations) != 0 {
+		t.Fatal("reimport duplicated the limit warning or restored deliberately omitted detail")
+	}
 }

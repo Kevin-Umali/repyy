@@ -90,6 +90,7 @@ type Location struct {
 const (
 	MaxLocationsPerFinding = 1_000
 	MaxLocationsPerRepo    = 25_000
+	LocationLimitWarning   = "finding location detail was truncated by report limits; occurrence totals remain complete"
 )
 
 // Finding is one deduplicated piece of scan evidence and its remediation.
