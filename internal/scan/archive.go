@@ -129,7 +129,7 @@ func (s *Scanner) scanArchive(ctx context.Context, parent string, data []byte, d
 			return true
 		}
 		virtual := parent + "!" + filepath.ToSlash(name)
-		s.scanContent(virtual, entry, mode, add, coverage)
+		s.scanContent(ctx, virtual, entry, mode, add, coverage)
 		if isArchive(name, entry) {
 			s.scanArchive(ctx, virtual, entry, depth+1, add, coverage)
 		}

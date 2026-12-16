@@ -37,7 +37,7 @@ Start at the repository root with Go and Python 3. The historical source is comm
 with the same flags and use the repository revisions in `corpus.json`.
 
 ```sh
-make bench-noise
+make bench-noise BENCH_DIR=.bench
 work=$(mktemp -d)
 mkdir "$work/base"
 git archive 51ec5a2 | tar -x -C "$work/base"

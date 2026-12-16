@@ -14,11 +14,12 @@ import (
 type screen struct {
 	// literals are lowercase ASCII strings of which every match contains one. Nil
 	// means no such set was proven.
-	literals [][]byte
-	minWidth int
-	nonASCII bool
-	lineOnly bool
-	run      *asciiRun
+	literals   [][]byte
+	minWidth   int
+	nonASCII   bool
+	lineOnly   bool
+	unanchored bool
+	run        *asciiRun
 }
 
 // minScreenLiteral keeps a one-letter literal from admitting nearly every line while
@@ -32,7 +33,11 @@ func newScreen(pattern string) screen {
 	}
 	run := requiredASCIIRun(parsed)
 	parsed = parsed.Simplify()
-	return screen{literals: requiredLiterals(parsed), minWidth: minWidth(parsed), nonASCII: onlyNonASCII(parsed), lineOnly: minWidth(parsed) > 0 && !canConsumeLineBreak(parsed), run: run}
+	width := minWidth(parsed)
+	return screen{
+		literals: requiredLiterals(parsed), minWidth: width, nonASCII: onlyNonASCII(parsed),
+		lineOnly: width > 0 && !canConsumeLineBreak(parsed), unanchored: !hasLineAnchor(parsed), run: run,
+	}
 }
 
 func requiredLiterals(re *syntax.Regexp) [][]byte {
@@ -131,23 +136,26 @@ func requiredASCIIRun(re *syntax.Regexp) *asciiRun {
 	}
 }
 
-// foldedText is an ASCII-lowercased copy of a file whose lines align byte for byte
-// with the original.
+// foldedText is a lowercase screening copy. Its lines align with the original,
+// but Unicode folding may change byte offsets; matches use the original text.
 type foldedText struct {
-	data  []byte
-	lines [][]byte
+	unicodeFold bool
+	data        []byte
+	lines       [][]byte
 }
 
-// Case-insensitive Go regexps fold U+017F to "s" and U+212A to "k". ASCII folding
-// cannot represent that, so such files get no folded view and every rule runs.
+// Go regexps fold U+017F and U+212A into ASCII. Normalize these for literal
+// screening too, while retaining the original input for matching.
 var (
 	longS      = []byte("\u017F")
 	kelvinSign = []byte("\u212A")
 )
 
 func foldText(data []byte) *foldedText {
-	if bytes.Contains(data, longS) || bytes.Contains(data, kelvinSign) {
-		return nil
+	unicodeFold := bytes.Contains(data, longS) || bytes.Contains(data, kelvinSign)
+	if unicodeFold {
+		data = bytes.ReplaceAll(data, longS, []byte("s"))
+		data = bytes.ReplaceAll(data, kelvinSign, []byte("k"))
 	}
 	folded := make([]byte, len(data))
 	for i, b := range data {
@@ -156,7 +164,7 @@ func foldText(data []byte) *foldedText {
 		}
 		folded[i] = b
 	}
-	return &foldedText{data: folded, lines: splitLines(folded)}
+	return &foldedText{data: folded, lines: splitLines(folded), unicodeFold: unicodeFold}
 }
 
 func containsAny(haystack []byte, needles [][]byte) bool {
@@ -274,6 +282,21 @@ func minWidth(re *syntax.Regexp) int {
 	default:
 		return 0
 	}
+}
+
+// Splitting into lines creates new beginnings and ends for anchored rules.
+// Word boundaries are unchanged because CR and LF are non-word characters.
+func hasLineAnchor(re *syntax.Regexp) bool {
+	switch re.Op {
+	case syntax.OpBeginText, syntax.OpEndText, syntax.OpBeginLine, syntax.OpEndLine:
+		return true
+	}
+	for _, sub := range re.Sub {
+		if hasLineAnchor(sub) {
+			return true
+		}
+	}
+	return false
 }
 
 // A nonempty match that consumes no line delimiter is also found in splitLines.
@@ -439,11 +462,14 @@ func newRuleBranches(pattern string) []ruleBranch {
 	for parsed.Op == syntax.OpCapture {
 		parsed = parsed.Sub[0]
 	}
-	if parsed.Op != syntax.OpAlternate {
-		return nil
+	// A single expression can require several independent literals, too.
+	// Reject missing combinations before running a full-file search.
+	alternatives := []*syntax.Regexp{parsed}
+	if parsed.Op == syntax.OpAlternate {
+		alternatives = parsed.Sub
 	}
-	branches := make([]ruleBranch, 0, len(parsed.Sub))
-	for _, sub := range parsed.Sub {
+	branches := make([]ruleBranch, 0, len(alternatives))
+	for _, sub := range alternatives {
 		// Most alternatives have no literal anywhere in a small repository.
 		// Compile the folded matcher on the first file that passes this screen.
 		branch := ruleBranch{screen: screen{literals: requiredLiterals(sub)}}

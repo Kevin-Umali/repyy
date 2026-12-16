@@ -31,6 +31,7 @@ func FuzzScreenAdmitsEveryMatch(f *testing.F) {
 		"︀︁︂",
 		"evaſ(x)",
 		"Kelvin K sign",
+		"oneſ\nfoo", "oneK\nfoo", "oneK!\nfoo", "ſecret", "Key",
 		"function (req, res) {}",
 		"/dev/tcp/10.0.0.1/4444",
 		"@assert($_REQUEST['c']);",
@@ -78,6 +79,9 @@ func FuzzScreenAdmitsEveryMatch(f *testing.F) {
 					t.Fatalf("%s screen rejected line %d of %s that its pattern matches: %q", rule.ID, i+1, path, line)
 				}
 			}
+			if lineMatch && rule.screen.unanchored && !rule.matchesWhole(foldText(whole)) {
+				t.Fatalf("%s whole-file screen lost a line match in %s: %q", rule.ID, path, text)
+			}
 			if rule.re.Match(whole) && !lineMatch && rule.screen.lineOnly {
 				t.Fatalf("%s whole-file match cannot be recovered from lines in %s: %q", rule.Pattern, path, text)
 			}
@@ -102,12 +106,18 @@ func TestCustomWholeFileMatchesRetainLocations(t *testing.T) {
 		name, pattern, body, scope string
 		start, end                 int
 	}{
+		{"line-local anchors", `^one\s*foo$`, "other\none foo\nother", "raw", 2, 0},
 		{"nullable at trailing newline", `\B$|two`, "a\n", "raw", 2, 0},
 		{"trailing carriage return", `one\r$|two`, "one\r", "raw", 1, 0},
 		{"negated character class", `one[^A]\s*foo|two`, "onea\nfoo", "raw", 1, 2},
 		{"uppercase character class", `one[A-Z]\s+foo|two`, "oneA\nfoo", "raw", 1, 2},
 		{"case sensitive literal", `ONE\s+foo|TWO`, "ONE\nfoo", "raw", 1, 2},
 		{"Unicode case folding", `(?i:ÜA)\s+foo|two`, "üA\nfoo", "raw", 1, 2},
+		{"Kelvin sign folding", `(?i:key)\s+foo|two`, "prefix\nKey\nfoo", "raw", 2, 3},
+		{"long s ASCII folding", `(?i:secret)\s+foo|two`, "prefix\nſecret\nfoo", "raw", 2, 3},
+		{"Unicode word boundary", `oneK\B!\s+foo|two`, "prefix\noneK!\nfoo", "raw", 2, 3},
+		{"Unicode character class", `one[K]\s+foo|two`, "prefix\noneK\nfoo", "raw", 2, 3},
+		{"Unicode after original match", `ONE\s+foo|two`, "ONE\nfoo\nKſ", "raw", 1, 2},
 		{"long s folding", `(?i:oneſ)\s+foo|two`, "oneſ\nfoo", "raw", 1, 2},
 		{"projected comment whitespace", `EVAL\s*\(|FETCH\s*\(`, "EVAL/*note*/\n(", "code", 1, 2},
 	} {
@@ -118,7 +128,7 @@ func TestCustomWholeFileMatchesRetainLocations(t *testing.T) {
 			}
 			var matches []model.Finding
 			coverage := model.Coverage{Complete: true}
-			New(Options{Rules: []Rule{rule}}).scanContent("case.js", []byte(tc.body), 0, func(f model.Finding) {
+			New(Options{Rules: []Rule{rule}}).scanContent(t.Context(), "case.js", []byte(tc.body), 0, func(f model.Finding) {
 				if f.RuleID == "CUSTOM" {
 					matches = append(matches, f)
 				}
@@ -204,7 +214,7 @@ func TestBranchMatchersPreserveFindingsDuringConcurrentFirstUse(t *testing.T) {
 		for _, tc := range cases {
 			var matches []model.Finding
 			coverage := model.Coverage{Complete: true}
-			scanner.scanContent("case.js", []byte(tc.body), 0, func(f model.Finding) {
+			scanner.scanContent(t.Context(), "case.js", []byte(tc.body), 0, func(f model.Finding) {
 				if f.RuleID == rule.ID {
 					matches = append(matches, f)
 				}
@@ -250,5 +260,42 @@ func TestScreenRequiresUninterruptedASCIIRun(t *testing.T) {
 	data := []byte("prefix " + strings.Repeat("AZa0/+", 20) + "== suffix")
 	if !sc.admitsLine(foldText(data), 0, data) {
 		t.Fatal("rejected a matching base64 run")
+	}
+}
+
+func TestUnicodeFoldingRetainsLiteralRejection(t *testing.T) {
+	t.Parallel()
+	sc := newScreen(`(?i)secret`)
+	data := []byte("K unrelated\nſecret\nordinary ſ\n")
+	folded := foldText(data)
+	if !sc.admitsFile(folded) || !sc.admitsLine(folded, 1, splitLines(data)[1]) {
+		t.Fatal("Unicode folded match was rejected")
+	}
+	for _, i := range []int{0, 2} {
+		if sc.admitsLine(folded, i, splitLines(data)[i]) {
+			t.Errorf("line %d without required literal was admitted", i+1)
+		}
+	}
+	if sc.admitsFile(foldText([]byte("ordinary Kſ"))) {
+		t.Fatal("Unicode file without required literal was admitted")
+	}
+	rule := Rule{ID: "CUSTOM", Category: "custom", Description: "Custom match", Severity: model.SeverityHigh, Confidence: model.ConfidenceHigh, Pattern: `(?i)secret\s+required|fallback`}
+	if err := rule.Compile(); err != nil {
+		t.Fatal(err)
+	}
+	if rule.matchesWhole(foldText([]byte("ſecret K"))) {
+		t.Fatal("branch missing a separate required literal was admitted")
+	}
+	if !rule.matchesWhole(foldText([]byte("ſecret\nrequired"))) {
+		t.Fatal("matching Unicode branch rejected")
+	}
+}
+
+func BenchmarkUnicodeLiteralScreening(b *testing.B) {
+	data := []byte(strings.Repeat("ordinary content without a match\n", 2000) + "Kſ\n")
+	sc := newScreen(`(?i)secret`)
+	b.SetBytes(int64(len(data)))
+	for b.Loop() {
+		sc.admitsFile(foldText(data))
 	}
 }

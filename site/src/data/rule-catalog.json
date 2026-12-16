@@ -1,6 +1,6 @@
 {
   "schema_version": "1",
-  "rules_version": "2026.12.04",
+  "rules_version": "2026.12.16",
   "rules": [
     {
       "id": "AGENT-001",

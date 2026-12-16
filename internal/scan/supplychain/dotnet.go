@@ -1,6 +1,7 @@
 package supplychain
 
 import (
+	"bytes"
 	"encoding/xml"
 	"io"
 	"net/url"
@@ -10,9 +11,10 @@ import (
 )
 
 func (d Detector) scanMSBuildCommands(path string, data []byte, add func(model.Finding)) {
-	decoder := xml.NewDecoder(strings.NewReader(string(data)))
+	decoder := xml.NewDecoder(bytes.NewReader(data))
 	rootSeen := false
 	for {
+		line, _ := decoder.InputPos()
 		token, err := decoder.Token()
 		if err == io.EOF {
 			return
@@ -37,10 +39,6 @@ func (d Detector) scanMSBuildCommands(path string, data []byte, add func(model.F
 			if !strings.EqualFold(attribute.Name.Local, "Command") || strings.TrimSpace(attribute.Value) == "" {
 				continue
 			}
-			line := lineForToken(data, attribute.Value)
-			if line == 0 {
-				line = lineForToken(data, "Exec")
-			}
 			f := d.finding("DOTNET-001", "dotnet-build-execution", model.SeverityHigh, model.ConfidenceMedium, path, line, "MSBuild project or imported file runs a command", d.safeEvidence([]byte(attribute.Value)), "Inspect the Exec command and its conditions before building or restoring the project.")
 			f.Context = "manifest-hook"
 			add(f)
@@ -49,12 +47,17 @@ func (d Detector) scanMSBuildCommands(path string, data []byte, add func(model.F
 }
 
 func (d Detector) scanNuGetSources(path string, data []byte, add func(model.Finding)) {
-	var sources []struct{ key, value string }
+	type source struct {
+		key, value string
+		line       int
+	}
+	var sources []source
 	wildcard := map[string]bool{}
-	decoder := xml.NewDecoder(strings.NewReader(string(data)))
+	decoder := xml.NewDecoder(bytes.NewReader(data))
 	var stack []string
 	mappingSource := ""
 	for {
+		line, _ := decoder.InputPos()
 		token, err := decoder.Token()
 		if err == io.EOF {
 			break
@@ -72,7 +75,7 @@ func (d Detector) scanNuGetSources(path string, data []byte, add func(model.Find
 				return
 			}
 			if parent == "packagesources" && name == "add" {
-				sources = append(sources, struct{ key, value string }{xmlAttribute(node.Attr, "key"), xmlAttribute(node.Attr, "value")})
+				sources = append(sources, source{xmlAttribute(node.Attr, "key"), xmlAttribute(node.Attr, "value"), line})
 			}
 			if parent == "packagesourcemapping" && name == "packagesource" {
 				mappingSource = xmlAttribute(node.Attr, "key")
@@ -95,11 +98,7 @@ func (d Detector) scanNuGetSources(path string, data []byte, add func(model.Find
 		if wildcard[strings.ToLower(source.key)] || strings.HasPrefix(strings.ToLower(source.value), "http://") {
 			severity = model.SeverityHigh
 		}
-		line := lineForToken(data, source.value)
-		if line == 0 {
-			line = lineForToken(data, source.key)
-		}
-		f := d.finding("NUGET-001", "nuget-package-source", severity, model.ConfidenceMedium, path, line, "NuGet package source can supply dependencies: "+source.key, d.safeEvidence([]byte(source.value)), "Verify the feed and constrain package source mapping to intended package names.")
+		f := d.finding("NUGET-001", "nuget-package-source", severity, model.ConfidenceMedium, path, source.line, "NuGet package source can supply dependencies: "+source.key, d.safeEvidence([]byte(source.value)), "Verify the feed and constrain package source mapping to intended package names.")
 		f.Context = "manifest"
 		add(f)
 	}

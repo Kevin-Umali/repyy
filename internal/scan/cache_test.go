@@ -177,10 +177,26 @@ func TestCacheArchiveMetadataAndIncompleteNeverReused(t *testing.T) {
 	assertCachedScan(t, root, options)
 	writeArchive(0o755, false)
 	assertCachedScan(t, root, options)
+	writeFixture(t, root, "tool.js", "eval(value);")
 	writeArchive(0o755, true)
 	coverage, _ := assertCachedScan(t, root, options)
 	if coverage.Complete {
 		t.Fatal("unsafe archive became complete")
+	}
+	resolved, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cache, err := New(options).openFileCache(resolved)
+	if err != nil {
+		t.Fatal(err)
+	}
+	step := newWalkStep()
+	_, hit := cache.reuse("tool.js", []byte("eval(value);"), 0o644, step)
+	_, unsafe := cache.previous["payload.zip"]
+	cache.root.Close()
+	if !hit || !hasRule(step.findings, "EXEC-001") || unsafe {
+		t.Fatalf("partial scan published wrong entries, complete sibling reused=%v, incomplete archive present=%v", hit, unsafe)
 	}
 	assertCachedScan(t, root, options)
 	writeArchive(0o644, false)

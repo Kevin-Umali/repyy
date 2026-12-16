@@ -333,7 +333,7 @@ func LookupRuleInfo(id string) (RuleInfo, bool) {
 
 // NormalizeFinding fills additive review fields when reading a legacy report.
 func NormalizeFinding(f *model.Finding) {
-	if len(f.Locations) == 0 && f.Path != "" {
+	if len(f.Locations) == 0 && f.LocationsOmitted == 0 && f.Path != "" {
 		f.Locations = []model.Location{{Path: f.Path, StartLine: f.Line, Evidence: f.Evidence}}
 	}
 	if f.Occurrences == 0 {

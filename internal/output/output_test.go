@@ -2,6 +2,8 @@ package output
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	stdhtml "html"
 	"strings"
@@ -91,6 +93,35 @@ func TestTerminalExplainsWhenAllDetailIsFiltered(t *testing.T) {
 	}
 }
 
+func TestTerminalGroupsBySeverityAcrossDispositions(t *testing.T) {
+	t.Parallel()
+	report := sampleReport()
+	report.Results[0].Findings = []model.Finding{
+		{RuleID: "BLOCK-LOW", Path: "a", Severity: model.SeverityLow, Confidence: model.ConfidenceHigh, Disposition: model.DispositionBlock},
+		{RuleID: "REVIEW-HIGH", Path: "b", Severity: model.SeverityHigh, Confidence: model.ConfidenceHigh, Disposition: model.DispositionReview},
+		{RuleID: "INFO-CRITICAL", Path: "c", Severity: model.SeverityCritical, Confidence: model.ConfidenceLow, Disposition: model.DispositionInformational},
+		{RuleID: "HARDEN-HIGH", Path: "d", Severity: model.SeverityHigh, Confidence: model.ConfidenceLow, Disposition: model.DispositionHarden},
+	}
+	opts := DefaultOptions()
+	opts.Detail = "all"
+	var out bytes.Buffer
+	if err := WriteWithOptions(&out, "terminal", report, opts); err != nil {
+		t.Fatal(err)
+	}
+	text := out.String()
+	previous := -1
+	for _, want := range []string{"\n  CRITICAL\n", "INFO-CRITICAL ·", "\n  HIGH\n", "REVIEW-HIGH ·", "HARDEN-HIGH ·", "\n  LOW\n", "BLOCK-LOW ·"} {
+		index := strings.Index(text, want)
+		if index <= previous {
+			t.Fatalf("severity groups are missing or out of order at %q:\n%s", want, text)
+		}
+		previous = index
+	}
+	if strings.Count(text, "\n  HIGH\n") != 1 {
+		t.Fatal("findings of one severity were split by disposition")
+	}
+}
+
 func TestHTMLIsSelfContainedAndEscapesFindings(t *testing.T) {
 	t.Parallel()
 	report := sampleReport()
@@ -113,6 +144,17 @@ func TestHTMLIsSelfContainedAndEscapesFindings(t *testing.T) {
 	decoded := stdhtml.UnescapeString(html)
 	if strings.Contains(html, "https://cdn") || strings.Contains(html, "http://") || strings.Contains(decoded, "unsafe-inline") || !strings.Contains(decoded, "style-src 'sha256-") || !strings.Contains(decoded, "script-src 'sha256-") {
 		t.Fatal("HTML report contains an external asset")
+	}
+	for _, tag := range []string{"script", "style"} {
+		_, rest, opened := strings.Cut(html, "<"+tag+">")
+		body, _, closed := strings.Cut(rest, "</"+tag+">")
+		if !opened || !closed {
+			t.Fatalf("HTML report is missing its inline %s", tag)
+		}
+		hash := sha256.Sum256([]byte(body))
+		if !strings.Contains(decoded, tag+"-src 'sha256-"+base64.StdEncoding.EncodeToString(hash[:])+"'") {
+			t.Fatalf("CSP does not authorize the rendered %s bytes", tag)
+		}
 	}
 }
 

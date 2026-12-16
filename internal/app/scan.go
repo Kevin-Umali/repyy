@@ -56,13 +56,13 @@ func runScan(args []string, stdout, stderr io.Writer, version string) (int, erro
 		if prompt {
 			targets = 1
 		}
-		report, err = tui.Run(os.Stdin, terminal, tui.Options{Presentation: presentation, Targets: targets, Timeout: opts.timeout, PromptTarget: prompt, Export: exportReport}, func(ctx context.Context, path string, onComplete func()) (model.Report, string, error) {
+		report, err = tui.Run(os.Stdin, terminal, tui.Options{Presentation: presentation, Targets: targets, Timeout: opts.timeout, PromptTarget: prompt, Export: exportReport, Scan: func(ctx context.Context, path string, onComplete func(), onProgress func(int, int64)) (model.Report, string, error) {
 			selected := opts
 			if prompt {
 				selected.targets = []string{path}
 			}
-			return executeScan(ctx, selected, version, nil, onComplete)
-		})
+			return executeScan(ctx, selected, version, nil, &scanObserver{complete: onComplete, update: onProgress})
+		}}, nil)
 		if err != nil {
 			return scanErrorCode(err), err
 		}
@@ -101,7 +101,12 @@ func scanErrorCode(err error) int {
 	return 2
 }
 
-func executeScan(ctx context.Context, opts scanArgs, version string, progress *scanProgress, onComplete func()) (model.Report, string, error) {
+type scanObserver struct {
+	complete func()
+	update   func(files int, bytes int64)
+}
+
+func executeScan(ctx context.Context, opts scanArgs, version string, progress *scanProgress, observer *scanObserver) (model.Report, string, error) {
 	var err error
 	if opts.cacheDir != "" {
 		for _, target := range opts.targets {
@@ -194,13 +199,32 @@ func executeScan(ctx context.Context, opts scanArgs, version string, progress *s
 	if notice == "" && intelStatus.Stale {
 		notice = "Intelligence snapshot is stale; run 'repyy intel update' to refresh it."
 	}
-	err = scanTargets(ctx, &report, opts, rules, suppressions, progress, onComplete)
+	err = scanTargets(ctx, &report, opts, rules, suppressions, progress, observer)
 	return report, notice, err
 }
 
-func scanTargets(ctx context.Context, report *model.Report, opts scanArgs, rules []scan.Rule, suppressions config.Suppressions, progress *scanProgress, onComplete func()) error {
+func scanTargets(ctx context.Context, report *model.Report, opts scanArgs, rules []scan.Rule, suppressions config.Suppressions, progress *scanProgress, observer *scanObserver) error {
 	jobs := make(chan int)
 	var wg sync.WaitGroup
+	var progressMu sync.Mutex
+	counts := make([]struct {
+		files int
+		bytes int64
+	}, len(opts.targets))
+	totalFiles, totalBytes := 0, int64(0)
+	update := func(index, files int, bytes int64) {
+		if progress != nil {
+			progress.update(index, files, bytes)
+		}
+		if observer != nil && observer.update != nil {
+			progressMu.Lock()
+			defer progressMu.Unlock()
+			totalFiles += files - counts[index].files
+			totalBytes += bytes - counts[index].bytes
+			counts[index].files, counts[index].bytes = files, bytes
+			observer.update(totalFiles, totalBytes)
+		}
+	}
 	for range opts.jobs {
 		wg.Add(1)
 		go func() {
@@ -213,15 +237,14 @@ func scanTargets(ctx context.Context, report *model.Report, opts scanArgs, rules
 					progress.start(i, displayTarget(opts.targets[i]))
 				}
 				report.Results[i] = scanOne(ctx, opts.targets[i], opts, rules, suppressions, func(files int, bytes int64) {
-					if progress != nil {
-						progress.update(i, files, bytes)
-					}
+					update(i, files, bytes)
 				})
+				update(i, report.Results[i].Coverage.FilesScanned, report.Results[i].Coverage.BytesScanned)
 				if progress != nil {
 					progress.finish(i, report.Results[i])
 				}
-				if onComplete != nil {
-					onComplete()
+				if observer != nil && observer.complete != nil {
+					observer.complete()
 				}
 			}
 		}()

@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'sha256-1KaydIHgKB2jkjYgpHb&#43;Wmg&#43;sV65feQ88DwagIyK5Ps='; script-src 'sha256-Z0fw6PdH591Jr9RHeMlxvyaw&#43;rg7wsOc0SwPEG&#43;0/jc='; img-src data:; base-uri 'none'; form-action 'none'; connect-src 'none'; object-src 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'sha256-1KaydIHgKB2jkjYgpHb&#43;Wmg&#43;sV65feQ88DwagIyK5Ps='; script-src 'sha256-GzKZYXVCzJRks9kSo8iZM9baYLHRZiueXm4vDtlwA10='; img-src data:; base-uri 'none'; form-action 'none'; connect-src 'none'; object-src 'none'">
 <title>repyy security review</title>
 <style>:root {
   color-scheme: light dark;
@@ -1689,7 +1689,7 @@ pre { margin: .45rem 0 0; padding: .7rem .9rem; overflow-wrap: anywhere; border-
   const controls = [...document.querySelectorAll('[data-filter]')];
 	const empty = document.querySelector('[data-empty]');
   const apply = () => {
-    const values = Object.fromEntries(controls.map((el) => [el.dataset.filter, el.value.toLowerCase()]));
+    const values = Object.fromEntries(controls.map((el) => [el.dataset.filter, el.dataset.filter === 'search' ? el.value.toLowerCase() : el.value]));
     let visible = 0;
     for (const card of cards) {
       const matches = (!values.search || card.dataset.search.includes(values.search)) &&

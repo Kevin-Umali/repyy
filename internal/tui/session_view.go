@@ -189,7 +189,7 @@ func (m *session) windowTitle() string {
 func (m *session) terminalProgress() *tea.ProgressBar {
 	switch m.phase {
 	case loading:
-		if m.openingReport || m.opts.Targets == 0 || m.task == nil {
+		if m.openingReport || m.opts.Targets <= 1 || m.task == nil {
 			return &tea.ProgressBar{State: tea.ProgressBarIndeterminate}
 		}
 		return &tea.ProgressBar{State: tea.ProgressBarDefault, Value: int(100 * m.task.completed.Load() / int64(m.opts.Targets))}
@@ -318,12 +318,17 @@ func (m *session) loadingScreen() (string, string, []key.Binding) {
 	body += "\n"
 	if !m.openingReport {
 		var complete int
+		var files, bytes int64
 		if m.task != nil {
 			complete = int(m.task.completed.Load())
+			files, bytes = m.task.files.Load(), m.task.bytes.Load()
 		}
-		body += m.meter.View() + "\n\n"
-		body += strong.Render(fmt.Sprintf("%d%%", 100*complete/m.opts.Targets)) +
-			muted.Render(fmt.Sprintf("  ·  %d of %d repositories finished", complete, m.opts.Targets))
+		if m.opts.Targets > 1 {
+			body += m.meter.View() + "\n\n"
+			body += strong.Render(fmt.Sprintf("%d%%", 100*complete/m.opts.Targets)) +
+				muted.Render(fmt.Sprintf("  ·  %d of %d repositories finished", complete, m.opts.Targets)) + "\n"
+		}
+		body += strong.Render(fmt.Sprintf("%d files scanned", files)) + muted.Render("  ·  "+formatScanBytes(bytes))
 		if m.opts.Timeout > 0 {
 			body += "\n" + muted.Render("Per-repository timeout "+m.opts.Timeout.String())
 		}
@@ -335,6 +340,20 @@ func (m *session) loadingScreen() (string, string, []key.Binding) {
 		return section, body, nil
 	}
 	return section, body, []key.Binding{hint("q", "cancel")}
+}
+
+func formatScanBytes(bytes int64) string {
+	value := float64(bytes)
+	for _, unit := range []string{"B", "KiB", "MiB", "GiB", "TiB"} {
+		if value < 1024 || unit == "TiB" {
+			if unit == "B" {
+				return fmt.Sprintf("%d B", bytes)
+			}
+			return fmt.Sprintf("%.1f %s", value, unit)
+		}
+		value /= 1024
+	}
+	return ""
 }
 
 func tailWithin(value string, width int) string {

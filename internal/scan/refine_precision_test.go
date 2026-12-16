@@ -45,12 +45,15 @@ func TestBufferEncodingRecognition(t *testing.T) {
 		encoding bool
 	}{
 		{`Buffer.from(id).toString('hex')`, true},
-		{"Buffer.from(crypto.getRandomValues(new Uint8Array(9)),).toString('base64url')", true},
+		{"// id\r\nBuffer.from(\r\n crypto.getRandomValues(new Uint8Array(9)),\r\n).toString('base64url')", true},
 		{"Buffer.from(crypto.getRandomValues(new Uint8Array(9))).toString('base64url')", true},
 		{`Buffer.from(id, 'hex').toString('base64')`, false},
 		{`Buffer.from(id).toString('hex'); atob(x)`, false},
 	} {
-		if got := encodingBuffersOnly([]byte(tc.source)); got != tc.encoding {
+		root := t.TempDir()
+		writeFixture(t, root, "app.js", tc.source)
+		_, findings := New(Options{}).Scan(t.Context(), root)
+		if got := !hasRule(findings, decodingRule); got != tc.encoding {
 			t.Errorf("%s: got %v", tc.source, got)
 		}
 	}
@@ -76,5 +79,47 @@ func TestWorkflowConstrainedEventValues(t *testing.T) {
 				t.Fatalf("found=%v want=%v: %+v", found, tc.want, findings)
 			}
 		})
+	}
+}
+
+func TestCILookupsAndExecutionGuards(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct{ path, lookup, command string }{
+		{"main.py", `ci = os.getenv("GITHUB_ACTIONS")`, `subprocess.run(["git", "status"])`},
+		{"main.js", `const ci = process.env.GITHUB_ACTIONS;`, `spawn("git", ["status"]);`},
+		{"Main.java", `String ci = System.getenv("GITHUB_ACTIONS");`, `new ProcessBuilder("git", "status");`},
+		{"main.rb", `ci = ENV["GITHUB_ACTIONS"]`, `Kernel.system("git", "status")`},
+		{"main.rs", `let ci = std::env::var("GITHUB_ACTIONS");`, `Command::new("git").spawn();`},
+	} {
+		t.Run(tc.path, func(t *testing.T) {
+			root := t.TempDir()
+			writeFixture(t, root, tc.path, tc.lookup+"\n"+tc.command)
+			_, fs := New(Options{}).Scan(t.Context(), root)
+			if hasRule(fs, "COMBO-003") || !hasRule(fs, "EXEC-002") {
+				t.Fatalf("unused CI value confused with a guard: %+v", fs)
+			}
+		})
+	}
+	root := t.TempDir()
+	writeFixture(t, root, "main.py", "ci = os.getenv('GITHUB_ACTIONS')\nif not ci:\n    subprocess.run(args)\n")
+	_, fs := New(Options{}).Scan(t.Context(), root)
+	if !hasRule(fs, "COMBO-003") {
+		t.Fatalf("lost CI guard: %+v", fs)
+	}
+}
+
+func TestRoutineAndRealCallsOnSameLine(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct{ path, body, rule string }{
+		{"app.ts", `const re = /@import(?:x)/; import(moduleName)`, "IMPORT-001"},
+		{"app.js", `Buffer.from(data).toString("hex"); atob(value)`, "OBFS-002"},
+		{"main.rs", `std::thread::spawn(|| 2); Command::new("git").spawn();`, "EXEC-002"},
+	} {
+		root := t.TempDir()
+		writeFixture(t, root, tc.path, tc.body)
+		_, fs := New(Options{}).Scan(t.Context(), root)
+		if f, ok := ruleFinding(fs, tc.rule); !ok || f.Occurrences != 1 {
+			t.Errorf("%s: %+v", tc.path, fs)
+		}
 	}
 }

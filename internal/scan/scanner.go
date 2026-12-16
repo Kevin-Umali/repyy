@@ -6,12 +6,14 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"maps"
 	"math"
 	"net"
 	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"unicode"
@@ -128,7 +130,10 @@ func (s *Scanner) Scan(ctx context.Context, root string) (model.Coverage, []mode
 		coverage.Warnings = append(coverage.Warnings, "cannot use repeat cache: "+err.Error())
 		return coverage, nil
 	}
-	defer func() { cache.finish(ctx, coverage.Complete) }()
+	// Each entry describes one fully inspected file. An unrelated skipped file
+	// should not invalidate the rest of a finished walk.
+	walkFinished := false
+	defer func() { cache.finish(ctx, walkFinished) }()
 	findings := make([]model.Finding, 0)
 	seen := map[string]int{}
 	locationTotal := 0
@@ -198,7 +203,8 @@ func (s *Scanner) Scan(ctx context.Context, root string) (model.Coverage, []mode
 			s.reportProgress(coverage)
 		}
 	})
-	if err != nil {
+	walkFinished = err == nil
+	if err != nil && err != ctx.Err() {
 		coverage.Complete = false
 		coverage.Warnings = append(coverage.Warnings, err.Error())
 	}
@@ -211,7 +217,7 @@ func (s *Scanner) Scan(ctx context.Context, root string) (model.Coverage, []mode
 	s.scanRepositoryHygiene(root, add)
 	correlate(findings, add)
 	if locationDetailTruncated {
-		coverage.Warnings = append(coverage.Warnings, "finding location detail was truncated by report limits; occurrence totals remain complete")
+		coverage.Warnings = append(coverage.Warnings, model.LocationLimitWarning)
 	}
 	// correlate may have appended via add; findings is updated by the closure.
 	sort.Slice(findings, func(i, j int) bool {
@@ -303,7 +309,9 @@ func correlate(findings []model.Finding, add func(model.Finding)) {
 			addSignal(&sig.evasion)
 		}
 	}
-	for path, sig := range byPath {
+	// The shared location budget is consumed in insertion order.
+	for _, path := range slices.Sorted(maps.Keys(byPath)) {
+		sig := byPath[path]
 		if len(sig.network.rules) > 0 && (len(sig.fingerprint.rules) > 0 || len(sig.environment.rules) > 0) {
 			h := sha256.Sum256([]byte("COMBO-001\x00" + path))
 			add(correlatedFinding("COMBO-001", "collection-and-exfiltration", path, "Host or credential collection appears alongside network transfer", "Do not run until the data flow and destination are verified.", h, sig.network, sig.fingerprint, sig.environment))
@@ -363,7 +371,7 @@ func correlatedFinding(id, category, path, message, remediation string, hash [32
 
 // scanContent runs every content detector on one file and returns the dependencies
 // a supported manifest declares.
-func (s *Scanner) scanContent(path string, data []byte, mode os.FileMode, add func(model.Finding), coverage *model.Coverage) []manifest.Dependency {
+func (s *Scanner) scanContent(ctx context.Context, path string, data []byte, mode os.FileMode, add func(model.Finding), coverage *model.Coverage) []manifest.Dependency {
 	if strings.EqualFold(filepath.Ext(innerPath(path)), ".vsix") {
 		finding := s.finding("IDE-007", "editor-extension-package", model.SeverityMedium, model.ConfidenceHigh, path, 0, "Packaged VSIX editor extension is present", fmt.Sprintf("VSIX archive; %d bytes", len(data)), "Verify the extension publisher, signature, package contents, and hash before installing it.")
 		finding.Context = classifyContext(path, nil)
@@ -399,18 +407,33 @@ func (s *Scanner) scanContent(path string, data []byte, mode os.FileMode, add fu
 		coverage.Skipped = append(coverage.Skipped, path+" (line-count limit)")
 		return nil
 	}
+	if ctx.Err() != nil {
+		return nil
+	}
 	media.ScanSVG(path, data, func(path string) string { return classifyContext(path, nil) }, isContextualContext, s.finding, add)
 	s.scanHiddenInstructions(path, data, add, coverage)
+	if ctx.Err() != nil {
+		return nil
+	}
 	if isJavaScriptPath(path) {
-		s.scanJSDecoded(path, data, add, coverage)
-		s.scanJSAxiosFlow(path, data, add, coverage)
+		s.scanJSDecoded(ctx, path, data, add, coverage)
+		if ctx.Err() != nil {
+			return nil
+		}
+		s.scanJSAxiosFlow(ctx, path, data, add, coverage)
 	}
 	if ext := strings.ToLower(filepath.Ext(innerPath(path))); ext == ".py" || ext == ".pyw" {
 		s.scanPythonRemoteFlow(path, data, add, coverage)
 	}
+	if ctx.Err() != nil {
+		return nil
+	}
 	dependencies, supported := manifest.Parse(path, data)
 	if supported {
 		for _, dependency := range dependencies {
+			if ctx.Err() != nil {
+				return nil
+			}
 			confirmed := false
 			for _, match := range s.opts.Intelligence.MatchPackage(dependency.Ecosystem, dependency.Name, dependency.Version) {
 				if match.ExactOutsideAffected && dependency.Scope == "lockfile" {
@@ -451,6 +474,9 @@ func (s *Scanner) scanContent(path string, data []byte, mode os.FileMode, add fu
 	var foldedCode *foldedText
 	codeFolded := false
 	for _, rule := range s.opts.Rules {
+		if ctx.Err() != nil {
+			return nil
+		}
 		if !rule.Applies(path) || !rule.screen.admitsFile(folded) {
 			continue
 		}
@@ -487,36 +513,39 @@ func (s *Scanner) scanContent(path string, data []byte, mode os.FileMode, add fu
 			}
 			matchFolded = foldedCode
 		}
-		matched := false
-		for i, line := range matchLines {
-			if !lineScreen.admitsLine(folded, i, line) {
-				continue
+		emit := func(i, end, offset int, original, evidence []byte, matches [][]int) {
+			if rule.ID == "GITHOOK-001" && disabledHooksPath(original) {
+				return
 			}
-			matches := rule.re.FindAllIndex(line, -1)
+			source := original
+			if rule.ID == decodingRule {
+				// The argument and output encoding may appear on later lines.
+				source = evidenceData[offset:]
+			}
+			matches = qualifyingLineMatches(rule.ID, path, i, source, matches)
 			if len(matches) == 0 {
-				continue
-			}
-			matched = true
-			originalLine := originalLines[i]
-			if rule.ID == "GITHOOK-001" && disabledHooksPath(originalLine) {
-				continue
-			}
-			matches = qualifyingLineMatches(rule.ID, i, originalLine, matches)
-			if len(matches) == 0 {
-				continue
+				return
 			}
 			severity, confidence := rule.Severity, rule.Confidence
-			if rule.ID == "EXFIL-001" && lexicallySegmented(path) && !rule.re.Match(codeLines[i]) {
-				confidence = model.ConfidenceLow
+			if rule.ID == "EXFIL-001" && lexicallySegmented(path) {
+				var code []byte
+				if end > i {
+					code = codeData[offset : offset+len(original)]
+				} else if i < len(codeLines) {
+					code = codeLines[i]
+				}
+				if !rule.re.Match(code) {
+					confidence = model.ConfidenceLow
+				}
 			}
-			findingContext := matchContext(rule, path, originalLine)
+			findingContext := matchContext(rule, path, original)
 			if skipContextualRule(rule.ID, findingContext, path) {
-				continue
+				return
 			}
 			downgraded := downgradeAllowed(rule.allowsContextDowngrade(), rule.ID, rule.Category, findingContext) && isContextualContext(findingContext)
 			severity, confidence = contextualize(downgraded, findingContext, severity, confidence)
-			severity, disposition := refineMatch(rule, ruleMatch{path: path, line: originalLine, spans: matches, file: data}, severity)
-			finding := s.finding(rule.ID, rule.Category, severity, confidence, path, i+1, rule.Description, safeEvidence(originalLine), rule.Remediation)
+			severity, disposition := refineMatch(rule, ruleMatch{path: path, line: original, spans: matches, file: data}, severity)
+			finding := s.findingRange(rule.ID, rule.Category, severity, confidence, path, i+1, end+1, rule.Description, safeEvidence(evidence), rule.Remediation)
 			finding.Occurrences = len(matches)
 			finding.Context = findingContext
 			finding.Disposition = disposition
@@ -525,27 +554,40 @@ func (s *Scanner) scanContent(path string, data []byte, mode os.FileMode, add fu
 			}
 			add(finding)
 		}
-		if !matched && !lineScreen.lineOnly && rule.matchesWhole(matchFolded) {
-			for _, loc := range rule.re.FindAllIndex(matchData, -1) {
-				line := 1 + bytes.Count(matchData[:loc[0]], []byte{'\n'})
-				endLine := line + bytes.Count(matchData[loc[0]:loc[1]], []byte{'\n'})
-				severity, confidence := rule.Severity, rule.Confidence
-				findingContext := classifyContext(path, nil)
-				if skipContextualRule(rule.ID, findingContext, path) {
-					continue
+		// A line hit (even a discarded one) says nothing about matches that
+		// span other lines. Merge them in source order before applying limits.
+		var extra []fileMatch
+		split := len(matchLines) != 1 || len(matchData) != len(matchLines[0])
+		if !lineScreen.lineOnly && split {
+			if rule.matchesWhole(matchFolded) {
+				extra = additionalMatches(rule, matchData)
+			} else if lineScreen.unanchored {
+				// Every line match would also be a whole-file match.
+				continue
+			}
+		}
+		offset := 0
+		for i := 0; i < len(matchLines) || len(extra) > 0; i++ {
+			if i%1024 == 0 && ctx.Err() != nil {
+				return nil
+			}
+			if i < len(matchLines) && lineScreen.admitsLine(folded, i, matchLines[i]) {
+				if matches := rule.re.FindAllIndex(matchLines[i], -1); len(matches) > 0 {
+					emit(i, i, offset, originalLines[i], originalLines[i], matches)
 				}
-				downgraded := downgradeAllowed(rule.allowsContextDowngrade(), rule.ID, rule.Category, findingContext) && isContextualContext(findingContext)
-				severity, confidence = contextualize(downgraded, findingContext, severity, confidence)
-				span := evidenceData[loc[0]:loc[1]]
-				severity, disposition := refineMatch(rule, ruleMatch{path: path, line: span, spans: [][]int{{0, len(span)}}, file: data}, severity)
-				evidence := safeEvidence(evidenceData[loc[0]:loc[1]])
-				finding := s.findingRange(rule.ID, rule.Category, severity, confidence, path, line, endLine, rule.Description, evidence, rule.Remediation)
-				finding.Context = findingContext
-				finding.Disposition = disposition
-				if downgraded {
-					finding.Disposition = model.DispositionInformational
+			}
+			for len(extra) > 0 && extra[0].line == i {
+				m := extra[0]
+				extra = extra[1:]
+				original := evidenceData[m.lineStart:m.end]
+				emit(i, m.endLine, m.lineStart, original, evidenceData[m.start:m.end], [][]int{{m.start - m.lineStart, len(original)}})
+			}
+			if rule.ID == decodingRule && i < len(matchLines) {
+				offset += len(matchLines[i])
+				if offset < len(matchData) && matchData[offset] == '\r' {
+					offset++
 				}
-				add(finding)
+				offset++
 			}
 		}
 	}
@@ -553,9 +595,15 @@ func (s *Scanner) scanContent(path string, data []byte, mode os.FileMode, add fu
 	if !skipGeneratedLineHeuristics(path) && classifyContext(path, nil) != "generated" {
 		dangerousLines := make([]bool, len(lines))
 		for index, line := range lines {
+			if index%1024 == 0 && ctx.Err() != nil {
+				return nil
+			}
 			dangerousLines[index] = dangerousContext(line)
 		}
 		for i, line := range lines {
+			if i%1024 == 0 && ctx.Err() != nil {
+				return nil
+			}
 			if len(line) > 600 {
 				if classifyContext(path, line) == "generated" {
 					break
@@ -601,13 +649,50 @@ func (s *Scanner) scanSupplyChain(path string, data []byte, add func(model.Findi
 	s.supplyChainDetector().ScanFile(path, data, add)
 }
 
-func qualifyingLineMatches(ruleID string, lineIndex int, original []byte, matches [][]int) [][]int {
+type fileMatch struct {
+	line, endLine, lineStart, start, end int
+}
+
+// Keep only spans that splitLines cannot represent. Track offsets incrementally
+// so counting newlines stays linear even in files with thousands of matches.
+func additionalMatches(rule Rule, data []byte) []fileMatch {
+	var extra []fileMatch
+	line, prev, lineStart := 0, 0, 0
+	for _, loc := range rule.re.FindAllIndex(data, -1) {
+		start, end := loc[0], loc[1]
+		span := data[start:end]
+		breaks := bytes.Count(span, []byte{'\n'})
+		// Line views omit CR terminators and the empty line after a final LF.
+		trailingEmpty := start == end && end == len(data) && (start == 0 || data[start-1] == '\n')
+		endsWithCR := start < end && data[end-1] == '\r' && (end == len(data) || data[end] == '\n')
+		if breaks == 0 && !trailingEmpty && !endsWithCR {
+			continue
+		}
+		before := data[prev:start]
+		line += bytes.Count(before, []byte{'\n'})
+		if n := bytes.LastIndexByte(before, '\n'); n >= 0 {
+			lineStart = prev + n + 1
+		}
+		extra = append(extra, fileMatch{line, line + breaks, lineStart, start, end})
+		prev = start
+	}
+	return extra
+}
+
+func qualifyingLineMatches(ruleID, path string, lineIndex int, original []byte, matches [][]int) [][]int {
 	qualified := matches[:0]
 	for _, match := range matches {
-		if match[0] < 0 || match[1] > len(original) || match[0] >= match[1] {
+		if match[0] < 0 || match[1] > len(original) || match[0] > match[1] {
 			continue
 		}
 		value := original[match[0]:match[1]]
+		if ruleID == "EXEC-002" && bytes.HasPrefix(value, []byte("spawn")) &&
+			bytes.HasSuffix(original[:match[0]], []byte("std::thread::")) && strings.EqualFold(filepath.Ext(innerPath(path)), ".rs") {
+			continue
+		}
+		if ruleID == decodingRule && encodingBuffer(original, match) {
+			continue
+		}
 		if (ruleID == "NPMRC-002" || ruleID == "LOCK-001") && onlyTrustedRegistry(value) {
 			continue
 		}
@@ -621,6 +706,10 @@ func qualifyingLineMatches(ruleID string, lineIndex int, original []byte, matche
 			continue
 		}
 		if ruleID == "IMPORT-001" {
+			// A JS regexp group such as /@import(?:...)/ is not a call.
+			if isJavaScriptPath(path) && bytes.HasSuffix(value, []byte("(?")) {
+				continue
+			}
 			if span := pythonFromImport.FindIndex(original); span != nil && match[0] < span[1] {
 				continue
 			}
@@ -710,9 +799,12 @@ func looksText(data []byte) bool {
 	if len(data) == 0 {
 		return true
 	}
-	limit := len(data)
-	if limit > 8192 {
-		limit = 8192
+	const sampleSize = 8192
+	limit := min(len(data), sampleSize)
+	// Finish a character that straddles the sample boundary. The full
+	// sequence still has to pass UTF-8 validation.
+	for limit < len(data) && limit < sampleSize+utf8.UTFMax-1 && !utf8.RuneStart(data[limit]) {
+		limit++
 	}
 	sample := data[:limit]
 	if !utf8.Valid(sample) {
@@ -754,7 +846,7 @@ func scanRelevantText(path string, data []byte, mode os.FileMode) bool {
 		return true
 	}
 	switch strings.ToLower(filepath.Ext(base)) {
-	case ".sh", ".bash", ".zsh", ".fish", ".ps1", ".bat", ".cmd", ".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".py", ".pyw", ".pth", ".rb", ".go", ".rs", ".java", ".kt", ".swift", ".cs", ".php", ".c", ".h", ".cc", ".cpp", ".html", ".htm", ".css", ".sql", ".yml", ".yaml", ".toml", ".json", ".jsonc", ".ipynb", ".xml", ".ini", ".cfg", ".conf", ".props", ".targets":
+	case ".sh", ".bash", ".zsh", ".fish", ".ps1", ".bat", ".cmd", ".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".py", ".pyw", ".pth", ".rb", ".go", ".rs", ".java", ".kt", ".swift", ".cs", ".php", ".c", ".h", ".cc", ".cpp", ".hpp", ".cxx", ".kts", ".lua", ".md", ".mdx", ".markdown", ".html", ".htm", ".css", ".sql", ".yml", ".yaml", ".toml", ".json", ".jsonc", ".ipynb", ".xml", ".ini", ".cfg", ".conf", ".props", ".targets":
 		return true
 	}
 	return false

@@ -220,7 +220,10 @@ func (s *Scanner) scanFile(ctx context.Context, confined *os.Root, rel string, i
 	if reused {
 		return
 	}
-	dependencies := s.scanContent(rel, data, info.Mode(), step.add, &step.coverage)
+	dependencies := s.scanContent(ctx, rel, data, info.Mode(), step.add, &step.coverage)
+	if ctx.Err() != nil {
+		return
+	}
 	if s.opts.Registry != nil {
 		if ownName := npmPackageName(rel, data); ownName != "" || len(dependencies) > 0 {
 			step.manifest = &declaredManifest{path: rel, ownName: ownName, dependencies: dependencies}
@@ -230,7 +233,7 @@ func (s *Scanner) scanFile(ctx context.Context, confined *os.Root, rel string, i
 		s.scanArchive(ctx, rel, data, 1, step.add, &step.coverage)
 	}
 	if s.opts.Profile != ProfileComprehensive {
-		corroborateCapabilities(step.findings, rel, data)
+		corroborateCapabilities(step.findings)
 	}
 	step.cache.remember(rel, digest, info.Mode(), step)
 }

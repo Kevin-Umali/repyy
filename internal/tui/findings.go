@@ -137,7 +137,7 @@ func (r *review) findingsScreen() (string, string, []key.Binding) {
 	}
 	banner := r.banner()
 	if hidden := len(result.Findings) - len(r.findings.Items()); hidden > 0 && len(r.findings.Items()) > 0 {
-		note := muted.Render(fmt.Sprintf("%d hidden · f to show", hidden))
+		note := muted.Render(fmt.Sprintf("%d hidden by display options", hidden))
 		if banner == "" {
 			banner = note
 		} else {
@@ -159,7 +159,17 @@ func (r *review) findingsScreen() (string, string, []key.Binding) {
 			if len(result.Findings) == 1 {
 				label = "1 finding hidden by display options."
 			}
-			main = ansi.Wrap(label+" Press f to lower the minimum severity, or use --detail all.", r.queueWidth(), "")
+			var hints []string
+			if r.minSeverity.Rank() > model.SeverityLow.Rank() {
+				hints = append(hints, "Press f to lower the minimum severity.")
+			}
+			if r.presentation.Detail != "all" {
+				hints = append(hints, "Use --detail all to display all dispositions.")
+			}
+			if r.presentation.MinConfidence.Rank() > model.ConfidenceLow.Rank() {
+				hints = append(hints, "Use --min-confidence low to include lower-confidence findings.")
+			}
+			main = ansi.Wrap(strings.Join(append([]string{label}, hints...), " "), r.queueWidth(), "")
 		case !result.Coverage.Complete:
 			main = ansi.Wrap("No findings in the scanned areas. Press 3 for what was not scanned.", r.queueWidth(), "")
 		default:
@@ -298,6 +308,11 @@ func (r *review) wheel(msg tea.MouseWheelMsg) tea.Cmd {
 	down := msg.Mouse().Button == tea.MouseWheelDown
 	switch r.pane {
 	case findingsPane:
+		// Live search replaces matches asynchronously. Keep its cursor on the
+		// first page until the user applies the search.
+		if r.findings.SettingFilter() || len(r.findings.VisibleItems()) == 0 {
+			return nil
+		}
 		if down {
 			r.findings.CursorDown()
 		} else {
