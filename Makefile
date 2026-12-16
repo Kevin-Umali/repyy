@@ -2,7 +2,7 @@ BINARY := bin/repyy
 BENCH_DIR ?= $(or $(XDG_CACHE_HOME),$(HOME)/.cache)/repyy/bench
 GO_DIRS := cmd internal test
 # x-release-please-start-version
-VERSION ?= 0.10.0
+VERSION ?= 0.10.1
 # x-release-please-end
 
 .PHONY: build test check bench bench-noise security intel install clean site-dev site-check site-build site-preview site-format
