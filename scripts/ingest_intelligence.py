@@ -17,6 +17,7 @@ import re
 import subprocess
 import urllib.parse
 import urllib.request
+from itertools import groupby
 from pathlib import Path
 
 MAX_DOWNLOAD_BYTES = 64 * 1024 * 1024
@@ -161,12 +162,13 @@ def normalize_github(document):
     identifier = document.get("ghsa_id")
     aliases = {entry.get("value") for entry in document.get("identifiers", []) if entry.get("value")}
     aliases.add(identifier)
-    withdrawn = bool(document.get("withdrawn_at"))
+    if document.get("withdrawn_at"):
+        return [withdrawal(identifier, aliases)]
     output = []
     for vulnerability in document.get("vulnerabilities", []):
         package = vulnerability.get("package", {})
         affected = vulnerability.get("vulnerable_version_range", "").strip()
-        output.append(candidate(identifier, aliases, package.get("ecosystem"), package.get("name"), [affected] if affected else [], document.get("html_url"), "github-advisory-database", document.get("published_at"), document.get("updated_at"), document.get("summary"), withdrawn))
+        output.append(candidate(identifier, aliases, package.get("ecosystem"), package.get("name"), [affected] if affected else [], document.get("html_url"), "github-advisory-database", document.get("published_at"), document.get("updated_at"), document.get("summary")))
     return output
 
 
@@ -174,15 +176,22 @@ def normalize_osv(document, source_url):
     identifier = document.get("id")
     aliases = set(document.get("aliases", [])) | {identifier}
     review = str(document.get("database_specific", {}).get("review_status", "")).lower()
-    withdrawn = bool(document.get("withdrawn")) or review in {"false_positive", "not_affected", "rejected"}
-    return [candidate(identifier, aliases, item.get("package", {}).get("ecosystem"), item.get("package", {}).get("name"), osv_ranges(item), source_url, "openssf-malicious-packages", document.get("published"), document.get("modified"), document.get("summary"), withdrawn) for item in document.get("affected", [])]
+    if document.get("withdrawn") or review in {"false_positive", "not_affected", "rejected"}:
+        return [withdrawal(identifier, aliases)]
+    return [candidate(identifier, aliases, item.get("package", {}).get("ecosystem"), item.get("package", {}).get("name"), osv_ranges(item), source_url, "openssf-malicious-packages", document.get("published"), document.get("modified"), document.get("summary")) for item in document.get("affected", [])]
 
 
-def candidate(identifier, aliases, eco, name, affected, source_url, source, published, modified, description, withdrawn):
-    return {"id": identifier, "aliases": sorted(value for value in aliases if value), "ecosystem": ecosystem(eco or ""), "name": name, "affected": sorted(set(affected)), "source_url": source_url, "source": source, "published": (published or "")[:10], "modified": (modified or "")[:10], "description": description or "Malicious package advisory", "withdrawn": withdrawn}
+def withdrawal(identifier, aliases):
+    # Withdrawals apply to every alias even when the feed no longer lists packages.
+    return {"id": identifier, "aliases": sorted(value for value in aliases if value), "withdrawn": True}
+
+
+def candidate(identifier, aliases, eco, name, affected, source_url, source, published, modified, description):
+    return {"id": identifier, "aliases": sorted(value for value in aliases if value), "ecosystem": ecosystem(eco or ""), "name": name, "affected": sorted(set(affected)), "source_url": source_url, "source": source, "published": (published or "")[:10], "modified": (modified or "")[:10], "description": description or "Malicious package advisory", "withdrawn": False}
 
 
 def merge(records, snapshot_version):
+    records = [item for item in records if item.get("id") and (item["withdrawn"] or (item.get("ecosystem") and item.get("name")))]
     alias_owner, parent = {}, list(range(len(records)))
 
     def find(index):
@@ -197,8 +206,6 @@ def merge(records, snapshot_version):
             parent[max(left, right)] = min(left, right)
 
     for index, record in enumerate(records):
-        if not record.get("id") or not record.get("ecosystem") or not record.get("name"):
-            continue
         for value in record["aliases"]:
             if value in alias_owner:
                 union(index, alias_owner[value])
@@ -206,17 +213,20 @@ def merge(records, snapshot_version):
 
     grouped = {}
     for index, record in enumerate(records):
-        if record.get("id") and record.get("ecosystem") and record.get("name"):
-            grouped.setdefault(find(index), []).append(record)
+        grouped.setdefault(find(index), []).append(record)
+
+    def package_key(item):
+        return item["ecosystem"], item["name"].lower()
+
     packages, corrections = [], []
     for _, group in sorted(grouped.items()):
         if any(item["withdrawn"] for item in group):
             corrections.append({"aliases": sorted({alias for item in group for alias in item["aliases"]}), "reason": "withdrawn-or-false-positive"})
             continue
-        active = group
-        for key in sorted({(item["ecosystem"], item["name"].lower()) for item in active}):
-            entries = [item for item in active if (item["ecosystem"], item["name"].lower()) == key]
-            primary = sorted(entries, key=lambda item: (item["source"] != "github-advisory-database", item["id"]))[0]
+        group.sort(key=package_key)
+        for key, items in groupby(group, key=package_key):
+            entries = list(items)
+            primary = min(entries, key=lambda item: (item["source"] != "github-advisory-database", item["id"]))
             packages.append({
                 "ecosystem": key[0], "name": primary["name"], "severity": "high",
                 "source": primary["source"], "source_url": primary["source_url"],

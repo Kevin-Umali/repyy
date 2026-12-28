@@ -40,6 +40,11 @@ type packageDetails struct {
 	References  []string
 }
 
+// A shared advisory can list a different version range for each package.
+func packageDetailsKey(advisoryID, ecosystem, name string) string {
+	return advisoryID + "\x00" + ecosystem + "\x00" + name
+}
+
 // FileHash is a published SHA-256 indicator with provenance and campaign context.
 type FileHash struct {
 	SHA256          string   `json:"sha256"`
@@ -159,13 +164,20 @@ func init() {
 			entry.SourceURL = "https://github.com/advisories/" + entry.AdvisoryID
 		}
 		entry.SnapshotVersion = SnapshotVersion
-		if details, ok := packageDetailsByAdvisory[entry.AdvisoryID]; ok && entry.Description == "" {
+		if entry.Description != "" {
+			continue
+		}
+		details, ok := packageDetailsByAdvisory[entry.AdvisoryID]
+		if !ok {
+			details, ok = packageDetailsByAdvisory[packageDetailsKey(entry.AdvisoryID, entry.Ecosystem, entry.Name)]
+		}
+		if ok {
 			entry.Description = details.Description
 			entry.Added = details.Added
 			entry.Modified = details.Modified
 			entry.Affected = append([]string(nil), details.Affected...)
 			entry.References = append([]string(nil), details.References...)
-		} else if entry.Description == "" {
+		} else {
 			entry.Description = "Confirmed malware advisory for " + entry.Name
 			entry.Added = SnapshotDate
 			entry.References = []string{entry.SourceURL}

@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -103,6 +104,15 @@ func TestOlderVerifiedCacheCannotHideNewEmbeddedIndicators(t *testing.T) {
 	}
 	if status.Warning != "" {
 		t.Fatalf("a newer embedded snapshot is the expected state after an upgrade, not a warning: %q", status.Warning)
+	}
+	if err := os.Rename(filepath.Join(store.Dir, "active"), filepath.Join(store.Dir, "previous")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Rollback(time.Now()); err == nil {
+		t.Error("rollback reported activating a snapshot older than the embedded one")
+	}
+	if _, err := os.Stat(filepath.Join(store.Dir, "active")); !os.IsNotExist(err) {
+		t.Error("unusable rollback changed the active pointer")
 	}
 }
 
@@ -208,6 +218,19 @@ func TestRollbackSwapsVerifiedSnapshots(t *testing.T) {
 	if status.SnapshotVersion != snapshots[0].SnapshotVersion {
 		t.Fatalf("rollback selected %s", status.SnapshotVersion)
 	}
+	if _, err := store.Rollback(now); err != nil {
+		t.Fatal(err)
+	}
+	// Repairing a broken active pointer must preserve the last verified backup.
+	if err := os.WriteFile(filepath.Join(store.Dir, "active"), []byte(strings.Repeat("0", 64)+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Update(context.Background(), now); err != nil {
+		t.Fatal(err)
+	}
+	if status, err := store.Rollback(now); err != nil || status.SnapshotVersion != snapshots[0].SnapshotVersion {
+		t.Errorf("repair lost the verified rollback snapshot: %v", err)
+	}
 }
 
 func TestCorruptCacheFallsBackToEmbedded(t *testing.T) {
@@ -217,12 +240,74 @@ func TestCorruptCacheFallsBackToEmbedded(t *testing.T) {
 		t.Fatal(err)
 	}
 	store := &Store{Dir: t.TempDir(), PublicKey: key}
-	if err := os.WriteFile(filepath.Join(store.Dir, "active"), []byte("not-a-digest\n"), 0o600); err != nil {
+	if status := store.Inspect(time.Now()); status.Source != "embedded" || status.Warning != "" {
+		t.Fatal("absent cache should silently use the embedded snapshot")
+	}
+	for _, pointer := range []string{"not-a-digest\n", strings.Repeat("a", 64) + "\n"} {
+		if err := os.WriteFile(filepath.Join(store.Dir, "active"), []byte(pointer), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		_, status := store.LoadActive(time.Now())
+		if status.Source != "embedded" || status.Warning == "" {
+			t.Error("invalid pointer or missing object did not produce a fallback warning")
+		}
+	}
+}
+
+func TestCacheRejectsOversizedAndLinkedFiles(t *testing.T) {
+	t.Parallel()
+	key, err := embeddedPublicKey()
+	if err != nil {
 		t.Fatal(err)
 	}
-	_, status := store.LoadActive(time.Now())
-	if status.Source != "embedded" || status.Warning == "" {
-		t.Fatalf("corrupt cache did not produce a safe fallback: %+v", status)
+	store := &Store{Dir: t.TempDir(), PublicKey: key}
+	active := filepath.Join(store.Dir, "active")
+	digest := strings.Repeat("b", 64)
+	if err := os.WriteFile(active, []byte(digest+strings.Repeat(" ", 2048)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.readPointer("active"); err == nil {
+		t.Error("oversized cache pointer was accepted")
+	}
+	objects := filepath.Join(store.Dir, "objects")
+	if err := os.Mkdir(objects, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(objects, digest+".json")
+	if err := os.WriteFile(path, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Truncate(path, maxSnapshotBytes+1); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.loadDigest(digest); err == nil || !strings.Contains(err.Error(), "exceeds") {
+		t.Error("oversized cache object reached digest validation")
+	}
+	t.Run("linked pointer", func(t *testing.T) {
+		if err := os.WriteFile(active, []byte(digest+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(active, filepath.Join(store.Dir, "previous")); err != nil {
+			t.Skipf("symlinks unavailable: %v", err)
+		}
+		if _, err := store.readPointer("previous"); err == nil {
+			t.Error("followed a cache pointer symlink")
+		}
+	})
+}
+
+func TestDecodeSnapshotRejectsPrivateOrHostlessProvenance(t *testing.T) {
+	t.Parallel()
+	for _, source := range []string{"https://inert-user:inert-value@example.invalid/ref", "https://:443/ref"} {
+		snapshot := testNewerSnapshot(1, 1)
+		snapshot.Packages[0].SourceURL = source
+		data, err := json.Marshal(snapshot)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := decodeSnapshot(data); err == nil {
+			t.Error("accepted provenance URL containing credentials or lacking a hostname")
+		}
 	}
 }
 
@@ -288,14 +373,14 @@ func TestDecodeSnapshotRejectsUnknownAndTrailingContent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	withUnknown := bytes.Replace(valid, []byte(`"snapshot_date"`), []byte(`"unexpected":true,"snapshot_date"`), 1)
+	withUnknown := bytes.Replace(valid, []byte(`"snapshot_date"`), []byte(`"token=inert-field":true,"snapshot_date"`), 1)
 	for name, data := range map[string][]byte{
 		"unknown field": withUnknown,
 		"trailing JSON": append(valid, []byte("\n{}")...),
 	} {
 		t.Run(name, func(t *testing.T) {
-			if _, err := decodeSnapshot(data); err == nil {
-				t.Fatal("malformed snapshot was accepted")
+			if _, err := decodeSnapshot(data); err == nil || strings.Contains(err.Error(), "inert-field") {
+				t.Fatal("malformed snapshot was accepted or exposed in diagnostics")
 			}
 		})
 	}
@@ -323,6 +408,51 @@ func TestDefaultStoreUsesPrivateCacheSubdirectory(t *testing.T) {
 	}
 	if want := filepath.Join(root, "intelligence"); store.Dir != want {
 		t.Fatalf("store directory = %q, want %q", store.Dir, want)
+	}
+}
+
+func TestUpdateRedirectsKeepHTTPSAndPrivateQueryDetails(t *testing.T) {
+	t.Setenv("REPYY_CACHE_DIR", t.TempDir())
+	store, err := NewDefaultStore()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		location string
+		follow   bool
+	}{
+		{"https://storage.invalid/asset?code=inert-query", true},
+		{"https://storage.invalid/%zz?code=inert-query", false},
+		{"http://storage.invalid/asset", false},
+		{"https://inert-user:inert-pass@storage.invalid/asset", false},
+	} {
+		calls := 0
+		store.Client.Transport = roundTripFunc(func(request *http.Request) (*http.Response, error) {
+			calls++
+			if calls == 1 {
+				return &http.Response{StatusCode: http.StatusFound, Status: "302 Found", Header: http.Header{"Location": {tc.location}}, Body: http.NoBody, Request: request}, nil
+			}
+			return nil, errors.New("fixture unavailable")
+		})
+		_, err := store.download(context.Background(), "https://updates.invalid/snapshot", maxSnapshotBytes)
+		if err == nil || strings.Contains(err.Error(), "inert-") || (calls == 2) != tc.follow {
+			t.Error("redirect policy or redaction failed")
+		}
+	}
+	calls := 0
+	store.Client.Transport = roundTripFunc(func(request *http.Request) (*http.Response, error) {
+		calls++
+		if calls == 1 {
+			return &http.Response{StatusCode: http.StatusFound, Header: http.Header{"Location": {"https://cdn.invalid/file"}}, Body: http.NoBody, Request: request}, nil
+		}
+		if strings.Contains(request.Referer(), "inert-query") {
+			t.Error("forwarded a private download URL in the Referer header")
+		}
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader("fixture")), Request: request}, nil
+	})
+	data, err := store.download(context.Background(), "https://storage.invalid/asset?code=inert-query", maxSnapshotBytes)
+	if err != nil || string(data) != "fixture" || calls != 2 {
+		t.Error("valid HTTPS redirect did not deliver the fixture")
 	}
 }
 

@@ -1,6 +1,7 @@
 package intel
 
 import (
+	"bytes"
 	"context"
 	"crypto/ed25519"
 	"crypto/sha256"
@@ -19,6 +20,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/Kevin-Umali/repyy/internal/redact"
 )
 
 const (
@@ -27,6 +30,7 @@ const (
 	publicKeyDER       = "MCowBQYDK2VwAyEADWR2WdKsgOcmsiz72vS7y6YsrhvMPdAMU1pElpLLrSw="
 	maxSnapshotBytes   = 16 << 20
 	maxSignatureBytes  = 1024
+	maxPointerBytes    = 128 // a hex digest and line ending
 )
 
 var (
@@ -74,9 +78,20 @@ func NewDefaultStore() (*Store, error) {
 	return &Store{
 		Dir:       filepath.Join(cache, "intelligence"),
 		URL:       DefaultSnapshotURL,
-		Client:    &http.Client{Timeout: 30 * time.Second},
+		Client:    &http.Client{Timeout: 30 * time.Second, CheckRedirect: checkUpdateRedirect},
 		PublicKey: key,
 	}, nil
+}
+
+func checkUpdateRedirect(req *http.Request, via []*http.Request) error {
+	// Release downloads redirect to storage. Keep the default hop limit and
+	// require an HTTPS destination without embedded credentials at each hop.
+	if len(via) >= 10 || req.URL.Scheme != "https" || req.URL.Hostname() == "" || req.URL.User != nil {
+		return http.ErrUseLastResponse
+	}
+	// The previous storage URL may contain a signed query.
+	req.Header.Del("Referer")
+	return nil
 }
 
 // LoadActive returns a verified cached database or the embedded fallback.
@@ -89,24 +104,32 @@ func (s *Store) LoadActive(now time.Time) (*Database, Status) {
 // LoadActiveSnapshot returns verified cached records or the embedded fallback.
 // It never accesses the network.
 func (s *Store) LoadActiveSnapshot(now time.Time) (Snapshot, Status) {
+	snapshot, status, _ := s.activeSnapshot(now)
+	return snapshot, status
+}
+
+// Only a verified, eligible cache entry may replace the rollback pointer.
+// Keep its digest together with the snapshot that was actually checked.
+func (s *Store) activeSnapshot(now time.Time) (Snapshot, Status, string) {
 	builtin := BuiltinSnapshot()
-	snapshot, err := s.loadPointer("active")
+	digest, err := s.readPointer("active")
+	var snapshot Snapshot
 	if err == nil {
-		if snapshotOlderThan(snapshot, builtin) {
-			return builtin, statusFor(builtin, "embedded", true, s.Dir, now, "")
-		}
-		return snapshot, statusFor(snapshot, "cache", true, s.Dir, now, "")
+		snapshot, err = s.loadDigest(digest)
+	}
+	if err == nil && !snapshotOlderThan(snapshot, builtin) {
+		return snapshot, statusFor(snapshot, "cache", true, s.Dir, now, ""), digest
 	}
 	warning := ""
-	if !errors.Is(err, os.ErrNotExist) {
+	if err != nil && (digest != "" || !errors.Is(err, os.ErrNotExist)) {
 		warning = "cached intelligence was ignored: " + err.Error()
 	}
-	return builtin, statusFor(builtin, "embedded", true, s.Dir, now, warning)
+	return builtin, statusFor(builtin, "embedded", true, s.Dir, now, warning), ""
 }
 
 // Inspect reports the active snapshot without accessing the network.
 func (s *Store) Inspect(now time.Time) Status {
-	_, status := s.LoadActive(now)
+	_, status := s.LoadActiveSnapshot(now)
 	return status
 }
 
@@ -133,7 +156,7 @@ func (s *Store) Update(ctx context.Context, now time.Time) (Status, error) {
 	if snapshotTime(snapshot).After(now.Add(24 * time.Hour)) {
 		return Status{}, fmt.Errorf("refusing future-dated snapshot %s", snapshot.SnapshotDate)
 	}
-	active, _ := s.LoadActiveSnapshot(now)
+	active, _, oldDigest := s.activeSnapshot(now)
 	if snapshotOlderThan(snapshot, active) {
 		return Status{}, fmt.Errorf("refusing older snapshot %s; active snapshot is %s", snapshot.SnapshotDate, active.SnapshotDate)
 	}
@@ -148,7 +171,7 @@ func (s *Store) Update(ctx context.Context, now time.Time) (Status, error) {
 	if err := atomicWrite(filepath.Join(s.Dir, "objects", digestText+".sig"), signature, 0o600); err != nil {
 		return Status{}, err
 	}
-	if oldDigest, err := s.readPointer("active"); err == nil && oldDigest != digestText {
+	if oldDigest != "" && oldDigest != digestText {
 		if err := atomicWrite(filepath.Join(s.Dir, "previous"), []byte(oldDigest+"\n"), 0o600); err != nil {
 			return Status{}, err
 		}
@@ -169,7 +192,10 @@ func (s *Store) Rollback(now time.Time) (Status, error) {
 	if err != nil {
 		return Status{}, fmt.Errorf("previous snapshot is invalid: %w", err)
 	}
-	current, _ := s.readPointer("active")
+	if snapshotOlderThan(snapshot, BuiltinSnapshot()) {
+		return Status{}, errors.New("previous cached snapshot is older than embedded intelligence")
+	}
+	_, _, current := s.activeSnapshot(now)
 	if err := atomicWrite(filepath.Join(s.Dir, "active"), []byte(previous+"\n"), 0o600); err != nil {
 		return Status{}, err
 	}
@@ -181,19 +207,28 @@ func (s *Store) Rollback(now time.Time) (Status, error) {
 	return statusFor(snapshot, "cache", true, s.Dir, now, ""), nil
 }
 
-func (s *Store) download(ctx context.Context, url string, limit int64) ([]byte, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+func (s *Store) download(ctx context.Context, address string, limit int64) ([]byte, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
 	if err != nil {
-		return nil, err
+		return nil, redact.Diagnostic{Cause: err, Message: "invalid download request"}
 	}
 	req.Header.Set("User-Agent", "repyy-intelligence-updater")
 	resp, err := s.Client.Do(req)
 	if err != nil {
-		return nil, err
+		// Both the request URL and a malformed redirect can appear in the
+		// error, including nested errors from the transport.
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		var urlErr *url.Error
+		if errors.As(err, &urlErr) && urlErr.Timeout() {
+			return nil, redact.Diagnostic{Cause: err, Message: "download request timed out"}
+		}
+		return nil, redact.Diagnostic{Cause: err, Message: "HTTPS request failed. Check the network and redirect settings"}
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("server returned %s", resp.Status)
+		return nil, fmt.Errorf("server returned HTTP %d", resp.StatusCode)
 	}
 	data, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
 	if err != nil {
@@ -205,16 +240,44 @@ func (s *Store) download(ctx context.Context, url string, limit int64) ([]byte, 
 	return data, nil
 }
 
-func (s *Store) loadPointer(name string) (Snapshot, error) {
-	digest, err := s.readPointer(name)
+// readCacheFile bounds both allocation and I/O, even if a cache file grows
+// after inspection. Only read the same regular file that was checked.
+func readCacheFile(path string, limit int64) ([]byte, error) {
+	info, err := os.Lstat(path)
 	if err != nil {
-		return Snapshot{}, err
+		return nil, err
 	}
-	return s.loadDigest(digest)
+	if !info.Mode().IsRegular() {
+		return nil, errors.New("cache entry is not a regular file")
+	}
+	if info.Size() > limit {
+		return nil, fmt.Errorf("cache entry exceeds %d bytes", limit)
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	opened, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !os.SameFile(info, opened) {
+		return nil, errors.New("cache entry changed before reading")
+	}
+	data := make([]byte, info.Size()+1)
+	n, err := f.ReadAt(data, 0)
+	if err != nil && err != io.EOF {
+		return nil, err
+	}
+	if int64(n) != info.Size() {
+		return nil, errors.New("cache entry size changed while reading")
+	}
+	return data[:n], nil
 }
 
 func (s *Store) readPointer(name string) (string, error) {
-	data, err := os.ReadFile(filepath.Join(s.Dir, name))
+	data, err := readCacheFile(filepath.Join(s.Dir, name), maxPointerBytes)
 	if err != nil {
 		return "", err
 	}
@@ -232,7 +295,7 @@ func (s *Store) loadDigest(digest string) (Snapshot, error) {
 	if len(s.PublicKey) != ed25519.PublicKeySize {
 		return Snapshot{}, errors.New("invalid intelligence verification key")
 	}
-	data, err := os.ReadFile(filepath.Join(s.Dir, "objects", digest+".json"))
+	data, err := readCacheFile(filepath.Join(s.Dir, "objects", digest+".json"), maxSnapshotBytes)
 	if err != nil {
 		return Snapshot{}, err
 	}
@@ -240,7 +303,7 @@ func (s *Store) loadDigest(digest string) (Snapshot, error) {
 	if hex.EncodeToString(actual[:]) != digest {
 		return Snapshot{}, errors.New("cached snapshot digest mismatch")
 	}
-	signature, err := os.ReadFile(filepath.Join(s.Dir, "objects", digest+".sig"))
+	signature, err := readCacheFile(filepath.Join(s.Dir, "objects", digest+".sig"), maxSignatureBytes)
 	if err != nil {
 		return Snapshot{}, err
 	}
@@ -252,10 +315,10 @@ func (s *Store) loadDigest(digest string) (Snapshot, error) {
 
 func decodeSnapshot(data []byte) (Snapshot, error) {
 	var snapshot Snapshot
-	decoder := json.NewDecoder(strings.NewReader(string(data)))
+	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&snapshot); err != nil {
-		return Snapshot{}, fmt.Errorf("decode snapshot: %w", err)
+		return Snapshot{}, fmt.Errorf("decode snapshot: %w", redact.JSONError(err))
 	}
 	if err := decoder.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
 		return Snapshot{}, errors.New("decode snapshot: trailing JSON content")
@@ -313,7 +376,7 @@ func validDate(value string) bool {
 
 func validHTTPSURL(value string) bool {
 	parsed, err := url.ParseRequestURI(value)
-	return err == nil && parsed.Scheme == "https" && parsed.Host != ""
+	return err == nil && parsed.Scheme == "https" && parsed.Hostname() != "" && parsed.User == nil
 }
 
 func snapshotTime(snapshot Snapshot) time.Time {

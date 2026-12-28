@@ -11,6 +11,17 @@ func TestDatabasePackageMatching(t *testing.T) {
 	if got := d.MatchPackage("npm", "call-bind-apply-helpers", "1.0.2"); len(got) != 0 {
 		t.Fatalf("known-benign package was blocklisted: %#v", got)
 	}
+	all := NewDatabase([]Package{{Ecosystem: "npm", Name: "sample", Affected: []string{">= 0"}}}, nil)
+	for _, version := range []string{"latest", "workspace:1.2.3", "npm:other@1.2.3", "1.2", "file:local"} {
+		if got := all.MatchPackage("npm", "sample", version); len(got) != 1 || got[0].VersionMatched {
+			t.Errorf("%q is not a resolved version", version)
+		}
+	}
+	for _, version := range []string{"v1.2.3", "1.2.3-beta.1", "1.2.3+build.2", "1.2.3-next.2"} {
+		if got := all.MatchPackage("npm", "sample", version); len(got) != 1 || !got[0].VersionMatched {
+			t.Errorf("lost exact version %q", version)
+		}
+	}
 }
 
 func TestDatabasePackageMatchingIsUnaffectedByCallerMutation(t *testing.T) {
