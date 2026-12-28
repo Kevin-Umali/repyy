@@ -146,7 +146,7 @@ func scanWorkflowRunArtifacts(jobs *yaml.Node, r reporter) {
 }
 
 func executesAfterArtifactDownload(script string) bool {
-	for _, line := range strings.Split(script, "\n") {
+	for line := range strings.SplitSeq(script, "\n") {
 		line = strings.TrimSpace(line)
 		if !strings.HasPrefix(line, "#") && artifactExecutionCommand.MatchString(line) {
 			return true
@@ -193,18 +193,21 @@ func scanBlockRuns(jobs *yaml.Node, r reporter) {
 		}
 		for _, step := range steps.Content {
 			run := field(step, "run")
-			if run == nil || run.Style&(yaml.LiteralStyle|yaml.FoldedStyle) == 0 {
+			if run == nil || run.Style&(yaml.LiteralStyle|yaml.FoldedStyle) == 0 || !strings.Contains(run.Value, "${{") {
 				continue
 			}
-			var commands strings.Builder
-			for _, line := range strings.Split(run.Value, "\n") {
-				if !strings.HasPrefix(strings.TrimSpace(line), "#") {
-					commands.WriteString(line)
-					commands.WriteByte('\n')
+			script := run.Value
+			if strings.Contains(script, "#") {
+				var commands strings.Builder
+				for line := range strings.SplitSeq(script, "\n") {
+					if !strings.HasPrefix(strings.TrimSpace(line), "#") {
+						commands.WriteString(line)
+						commands.WriteByte('\n')
+					}
 				}
+				script = commands.String()
 			}
-			script := commands.String()
-			if hasUntrustedEventExpression(script) {
+			if HasUntrustedEventExpression(script) {
 				r.report(riskFinding{
 					id: "CICD-002", category: "ci-secret-exposure", line: run.Line,
 					severity: model.SeverityHigh, confidence: model.ConfidenceMedium,
@@ -226,11 +229,16 @@ func scanBlockRuns(jobs *yaml.Node, r reporter) {
 
 var constrainedEventExpression = regexp.MustCompile(`(?i)^\$\{\{\s*github\.event\.(?:pull_request\.(?:number|(?:head|base)\.sha)|issue\.number)\s*\}\}$`)
 
-func hasUntrustedEventExpression(script string) bool {
-	for _, expression := range untrustedEventExpression.FindAllString(script, -1) {
+// HasUntrustedEventExpression applies the same event-field policy to inline and block commands.
+func HasUntrustedEventExpression(script string) bool {
+	for {
+		expression := untrustedEventExpression.FindString(script)
+		if expression == "" {
+			return false
+		}
 		if !constrainedEventExpression.MatchString(expression) {
 			return true
 		}
+		_, script, _ = strings.Cut(script, expression)
 	}
-	return false
 }

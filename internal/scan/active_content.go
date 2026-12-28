@@ -55,17 +55,24 @@ func (s *Scanner) scanStagedExecution(path string, data []byte, mode os.FileMode
 	for index, line := range lines {
 		codeLines[index] = stripScriptComment(path, string(line), &inPowerShellBlockComment)
 	}
+	// Consecutive downloads have overlapping search windows. Keep only the
+	// executable paths for the current line and its 40 possible successors.
+	var commands [41]executionCommands
+	lastSplit := -1
 	for downloadLine, line := range codeLines {
 		destination := inferDownloadDestination(line)
 		if destination == "" {
 			continue
 		}
-		end := downloadLine + 41
-		if end > len(lines) {
-			end = len(lines)
-		}
+		normalized := normalizeCommandPath(destination)
+		end := min(downloadLine+len(commands), len(codeLines))
 		for executionLine := downloadLine; executionLine < end; executionLine++ {
-			if !executesDownloadedPath(codeLines[executionLine], destination) {
+			candidate := &commands[executionLine%len(commands)]
+			if executionLine > lastSplit {
+				*candidate = executionCommands{segments: splitCommandSegments(codeLines[executionLine])}
+				lastSplit = executionLine
+			}
+			if !candidate.executes(normalized) {
 				continue
 			}
 			finding := s.findingRange("CHAIN-004", "staged-download-execute", model.SeverityCritical, model.ConfidenceHigh, path,
@@ -131,11 +138,7 @@ func stripScriptComment(path, line string, inPowerShellBlock *bool) string {
 }
 
 func inferDownloadDestination(line string) string {
-	segment := downloadCommandSegment(line)
-	if segment == "" {
-		return ""
-	}
-	words := unwrapCommandWords(parseCommandWords(segment))
+	words := downloadCommandWords(line)
 	if len(words) == 0 {
 		return ""
 	}
@@ -193,7 +196,7 @@ func inferDownloadDestination(line string) string {
 	return name
 }
 
-func downloadCommandSegment(line string) string {
+func downloadCommandWords(line string) []string {
 	for _, segment := range splitCommandSegments(line) {
 		candidate := strings.TrimSpace(segment)
 		fields := unwrapCommandWords(parseCommandWords(candidate))
@@ -204,25 +207,44 @@ func downloadCommandSegment(line string) string {
 		executable = strings.TrimSuffix(executable, ".exe")
 		switch executable {
 		case "curl", "wget", "invoke-webrequest", "start-bitstransfer":
-			return candidate
+			return fields
 		}
 	}
-	return ""
+	return nil
 }
 
-func executesDownloadedPath(line, destination string) bool {
-	for _, segment := range splitCommandSegments(line) {
-		segment = strings.TrimSpace(segment)
-		lower := strings.ToLower(segment)
-		if segment == "" || strings.HasPrefix(lower, "chmod ") || strings.HasPrefix(lower, "icacls ") {
-			continue
+type executionCommands struct {
+	segments []string
+	parsed   int
+}
+
+// Replace each visited segment with its executable path, leaving commands
+// after a match untouched until another download needs them.
+func (commands *executionCommands) executes(destination string) bool {
+	for i, segment := range commands.segments {
+		if i == commands.parsed {
+			segment = executionPath(segment)
+			commands.segments[i] = segment
+			commands.parsed++
 		}
-		fields := unwrapExecutionWords(parseCommandWords(segment))
-		if len(fields) > 0 && strings.EqualFold(normalizeCommandPath(fields[0]), normalizeCommandPath(destination)) {
+		if segment != "" && strings.EqualFold(segment, destination) {
 			return true
 		}
 	}
 	return false
+}
+
+func executionPath(segment string) string {
+	segment = strings.TrimSpace(segment)
+	lower := strings.ToLower(segment)
+	if segment == "" || strings.HasPrefix(lower, "chmod ") || strings.HasPrefix(lower, "icacls ") {
+		return ""
+	}
+	fields := unwrapExecutionWords(parseCommandWords(segment))
+	if len(fields) == 0 {
+		return ""
+	}
+	return normalizeCommandPath(fields[0])
 }
 
 func splitCommandSegments(line string) []string {

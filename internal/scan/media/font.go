@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"io"
 	"path/filepath"
+	"slices"
+	"sort"
 	"strings"
 
 	"github.com/Kevin-Umali/repyy/internal/model"
@@ -37,6 +39,8 @@ type fontAnalysis struct {
 	tables []fontTable
 	reason string
 }
+
+type svgRange struct{ offset, length uint64 }
 
 // ScanFont inventories binary font files and reports malformed container
 // boundaries or embedded executable payloads without loading or rendering them.
@@ -103,16 +107,27 @@ func ScanFont(path string, data []byte, classifyContext func(string) string, isC
 			}
 		}
 	}
+	// TTC faces can share a table. Reuse its inspection, but still emit one
+	// finding per face. Wrapped fonts have separate decoded table bodies.
+	sharedSVG := make(map[svgRange]string)
 	for _, table := range analysis.tables {
 		if table.tag != "SVG " {
 			continue
 		}
-		activeReason, integrityReason := inspectOpenTypeSVG(data, table)
-		if integrityReason != "" {
-			addFontFinding("FONT-003", "font-container-integrity", model.SeverityHigh, model.ConfidenceHigh,
-				"Font container is malformed or contains an executable payload", integrityReason,
-				"Do not install or preview the font. Obtain a trusted copy and compare its cryptographic hash.", true)
-			return
+		span := svgRange{table.offset, table.length}
+		activeReason, seen := sharedSVG[span]
+		if !seen {
+			var integrityReason string
+			activeReason, integrityReason = inspectOpenTypeSVG(data, table)
+			if integrityReason != "" {
+				addFontFinding("FONT-003", "font-container-integrity", model.SeverityHigh, model.ConfidenceHigh,
+					"Font container is malformed or contains an executable payload", integrityReason,
+					"Do not install or preview the font. Obtain a trusted copy and compare its cryptographic hash.", true)
+				return
+			}
+			if extension == ".ttc" {
+				sharedSVG[span] = activeReason
+			}
 		}
 		if activeReason != "" {
 			addFontFinding("FONT-004", "font-active-content", model.SeverityMedium, model.ConfidenceMedium,
@@ -138,6 +153,35 @@ func analyzeFont(extension string, data []byte) fontAnalysis {
 	}
 }
 
+// tableOrder holds the directory indexes of non-empty tables in file order.
+// Both SFNT and WOFF cap a directory at 4096 entries.
+type tableOrder []uint16
+
+func (order *tableOrder) add(tables []fontTable, offset, length uint64) string {
+	if length == 0 {
+		return ""
+	}
+	// Earlier ranges are disjoint, so their ends are ordered too.
+	sorted := *order
+	pos := sort.Search(len(sorted), func(i int) bool {
+		table := &tables[sorted[i]]
+		return table.offset+table.storedLength > offset
+	})
+	// If several ranges overlap, report the first in directory order.
+	first := len(tables)
+	for _, index := range sorted[pos:] {
+		if tables[index].offset >= offset+length {
+			break
+		}
+		first = min(first, int(index))
+	}
+	if first < len(tables) {
+		return tables[first].tag
+	}
+	*order = slices.Insert(sorted, pos, uint16(len(tables)))
+	return ""
+}
+
 func parseSFNT(data []byte, directoryOffset uint64, collection bool) ([]fontTable, string) {
 	if directoryOffset > uint64(len(data)) || uint64(len(data))-directoryOffset < 12 {
 		return nil, "truncated SFNT header"
@@ -154,6 +198,7 @@ func parseSFNT(data []byte, directoryOffset uint64, collection bool) ([]fontTabl
 	}
 	tables := make([]fontTable, 0, tableCount)
 	tags := make(map[string]bool, tableCount)
+	order := make(tableOrder, 0, tableCount)
 	for index := uint64(0); index < tableCount; index++ {
 		entry := directoryOffset + 12 + index*16
 		tag := string(data[entry : entry+4])
@@ -172,10 +217,8 @@ func parseSFNT(data []byte, directoryOffset uint64, collection bool) ([]fontTabl
 		if !collection && length > 0 && offset < directoryEnd {
 			return nil, fmt.Sprintf("SFNT table %q overlaps the table directory", tag)
 		}
-		for _, previous := range tables {
-			if length > 0 && previous.length > 0 && offset < previous.offset+previous.length && previous.offset < offset+length {
-				return nil, fmt.Sprintf("SFNT tables %q and %q overlap", previous.tag, tag)
-			}
+		if previous := order.add(tables, offset, length); previous != "" {
+			return nil, fmt.Sprintf("SFNT tables %q and %q overlap", previous, tag)
 		}
 		tables = append(tables, fontTable{tag: tag, offset: offset, length: length, storedLength: length})
 	}
@@ -228,7 +271,8 @@ func analyzeTTC(data []byte) fontAnalysis {
 		return fontAnalysis{reason: "invalid TrueType collection directory"}
 	}
 	type fontRange struct{ start, end uint64 }
-	protected := []fontRange{{start: 0, end: 12 + 4*fontCount}}
+	directoriesEnd := 12 + 4*fontCount
+	protected := []fontRange{{start: 0, end: directoriesEnd}}
 	faces := make([][]fontTable, 0, fontCount)
 	totalTables := 0
 	for index := uint64(0); index < fontCount; index++ {
@@ -239,6 +283,7 @@ func analyzeTTC(data []byte) fontAnalysis {
 			return fontAnalysis{reason: fmt.Sprintf("TrueType collection face %d: %s", index, reason)}
 		}
 		directoryEnd := offset + 12 + 16*uint64(len(tables))
+		directoriesEnd = max(directoriesEnd, directoryEnd)
 		protected = append(protected, fontRange{start: offset, end: directoryEnd})
 		totalTables += len(tables)
 		if totalTables > 65_536 {
@@ -246,10 +291,10 @@ func analyzeTTC(data []byte) fontAnalysis {
 		}
 		faces = append(faces, tables)
 	}
-	var all []fontTable
+	all := make([]fontTable, 0, totalTables)
 	for faceIndex, tables := range faces {
 		for _, table := range tables {
-			if table.length > 0 {
+			if table.length > 0 && table.offset < directoriesEnd {
 				for _, reserved := range protected {
 					if table.offset < reserved.end && reserved.start < table.offset+table.length {
 						return fontAnalysis{reason: fmt.Sprintf("TrueType collection face %d table %q overlaps a font directory", faceIndex, table.tag)}
@@ -279,8 +324,9 @@ func analyzeWOFF(data []byte) fontAnalysis {
 	}
 	declaredExpanded := uint64(binary.BigEndian.Uint32(data[16:20]))
 	expandedTotal := uint64(12) + 16*tableCount
-	tags := map[string]bool{}
+	tags := make(map[string]bool, tableCount)
 	tables := make([]fontTable, 0, tableCount)
+	order := make(tableOrder, 0, tableCount)
 	for index := uint64(0); index < tableCount; index++ {
 		entry := 44 + 20*index
 		tag := string(data[entry : entry+4])
@@ -298,10 +344,8 @@ func analyzeWOFF(data []byte) fontAnalysis {
 		if offset%4 != 0 || compressed > original || offset > uint64(len(data)) || compressed > uint64(len(data))-offset || (compressed > 0 && offset < directoryEnd) {
 			return fontAnalysis{reason: fmt.Sprintf("WOFF table %q has invalid bounds", tag)}
 		}
-		for _, previous := range tables {
-			if compressed > 0 && previous.storedLength > 0 && offset < previous.offset+previous.storedLength && previous.offset < offset+compressed {
-				return fontAnalysis{reason: fmt.Sprintf("WOFF tables %q and %q overlap", previous.tag, tag)}
-			}
+		if previous := order.add(tables, offset, compressed); previous != "" {
+			return fontAnalysis{reason: fmt.Sprintf("WOFF tables %q and %q overlap", previous, tag)}
 		}
 		table := fontTable{tag: tag, offset: offset, length: original, storedLength: compressed}
 		encoded := data[offset : offset+compressed]
@@ -628,12 +672,20 @@ func inspectOpenTypeSVG(data []byte, table fontTable) (string, string) {
 	}
 	expandedTotal := 0
 	activeReason := ""
+	// Multiple glyph ranges can point to one document. Every reference still
+	// counts against the expansion budget, including compressed documents.
+	expandedSizes := make(map[svgRange]int)
 	for index := uint64(0); index < count; index++ {
 		entry := 2 + 12*index
 		offset := uint64(binary.BigEndian.Uint32(docList[entry+4 : entry+8]))
 		length := uint64(binary.BigEndian.Uint32(docList[entry+8 : entry+12]))
 		if offset > uint64(len(docList)) || length > uint64(len(docList))-offset {
 			return "", "malformed OpenType SVG document bounds"
+		}
+		span := svgRange{offset, length}
+		if size, seen := expandedSizes[span]; seen && size <= documentBudget-expandedTotal {
+			expandedTotal += size
+			continue
 		}
 		document := docList[offset : offset+length]
 		if len(document) >= 2 && document[0] == 0x1f && document[1] == 0x8b {
@@ -657,6 +709,7 @@ func inspectOpenTypeSVG(data []byte, table fontTable) (string, string) {
 		if !valid {
 			return "", "malformed OpenType SVG document"
 		}
+		expandedSizes[span] = len(document)
 		if reason != "" {
 			if activeReason == "" {
 				activeReason = reason

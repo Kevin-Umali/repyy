@@ -39,8 +39,10 @@ func (s *Scanner) scanPythonRemoteFlow(path string, data []byte, add func(model.
 		coverage.Skipped = append(coverage.Skipped, path+" (Python flow source-byte limit)")
 		return
 	}
-	codeLines := splitLines(codeProjection(path, data))
-	originalLines := splitLines(data)
+	code := codeProjection(path, data)
+	hasSink := bytes.Contains(code, []byte("exec")) || bytes.Contains(code, []byte("eval")) || bytes.Contains(code, []byte("compile"))
+	codeLines := splitLines(code)
+	var originalLines [][]byte
 	stack := []pythonFlowScopeState{{indent: -1, values: make(map[string]int)}}
 	found := 0
 	for i, codeLine := range codeLines {
@@ -59,6 +61,10 @@ func (s *Scanner) scanPythonRemoteFlow(path string, data []byte, add func(model.
 				return
 			}
 			stack = append(stack, pythonFlowScopeState{indent: indent, values: make(map[string]int)})
+			continue
+		}
+		// The scope limit applies even in files without an execution call.
+		if !hasSink {
 			continue
 		}
 		state := &stack[len(stack)-1]
@@ -108,6 +114,9 @@ func (s *Scanner) scanPythonRemoteFlow(path string, data []byte, add func(model.
 				sourceLine = values[value[1]]
 			}
 			sinkLine := i + 1
+			if originalLines == nil {
+				originalLines = splitLines(data)
+			}
 			severity, confidence, disposition := model.SeverityHigh, model.ConfidenceMedium, model.DispositionReview
 			context := classifyContext(path, nil)
 			if isContextualContext(context) {

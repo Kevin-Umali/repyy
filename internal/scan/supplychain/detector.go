@@ -35,8 +35,7 @@ func (d Detector) safeEvidence(value []byte) string {
 }
 
 func innerPath(path string) string {
-	parts := strings.Split(filepath.ToSlash(path), "!")
-	return parts[len(parts)-1]
+	return filepath.ToSlash(path[strings.LastIndexByte(path, '!')+1:])
 }
 
 func lineForToken(data []byte, token string) int {

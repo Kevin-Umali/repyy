@@ -30,25 +30,29 @@ func TestParseSupportedAndUnknownManifests(t *testing.T) {
 
 func TestDeclarationLineUsesIdentifierBoundaries(t *testing.T) {
 	t.Parallel()
-	data := []byte("{\n  \"foobar\": \"1.0.0\",\n  \"foo\": \"2.0.0\"\n}\n")
-	if got := DeclarationLine(data, "foo"); got != 3 {
-		t.Fatalf("DeclarationLine(foo) = %d, want 3", got)
-	}
-	if got := DeclarationLine(data, "foobar"); got != 2 {
-		t.Fatalf("DeclarationLine(foobar) = %d, want 2", got)
+	data := []byte("{\r\n  \"foobar\": \"my-foo\",\r\n  \"foo\": \"2.0.0\",\n  \"café+tools\": \"foo\"\n}\n")
+	for token, want := range map[string]int{
+		"foo": 3, "foobar": 2, "café+tools": 4, "bar": 0, "": 0, "\r\n": 0,
+	} {
+		if got := DeclarationLine(data, token); got != want {
+			t.Errorf("DeclarationLine(%q) = %d, want %d", token, got, want)
+		}
 	}
 }
 
 func TestNPMAliasExposesResolvedPackageIdentity(t *testing.T) {
 	t.Parallel()
-	data := []byte(`{"dependencies":{"expected":"npm:@fixture/actual@1.2.3"}}`)
+	data := []byte(`{
+  "description": "@fixture/actual",
+  "dependencies": {"expected":"npm:@fixture/actual@1.2.3"}
+}`)
 	got, ok := Parse("package.json", data)
 	if !ok || len(got) != 2 {
 		t.Fatalf("npm alias target was not parsed: %+v", got)
 	}
 	for _, dependency := range got {
 		if dependency.Name == "@fixture/actual" {
-			if dependency.Version != "1.2.3" || dependency.Alias != "expected" || dependency.Line != 1 {
+			if dependency.Version != "1.2.3" || dependency.Alias != "expected" || dependency.Line != 3 {
 				t.Fatalf("alias target lost provenance: %+v", dependency)
 			}
 			return

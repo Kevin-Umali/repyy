@@ -72,4 +72,14 @@ func TestPythonRemoteFlowBound(t *testing.T) {
 	if coverage.Complete || !strings.Contains(strings.Join(coverage.Skipped, " "), "Python flow source-byte limit") {
 		t.Fatalf("expected incomplete flow coverage: %+v", coverage)
 	}
+	var nested strings.Builder
+	nested.WriteString("import requests\n")
+	for i := range 128 {
+		nested.WriteString(strings.Repeat(" ", i) + "def f():\n")
+	}
+	writeFixture(t, root, "sample.py", nested.String())
+	coverage, _ = New(Options{Rules: []Rule{rule}}).Scan(t.Context(), root)
+	if coverage.Complete || !strings.Contains(strings.Join(coverage.Skipped, " "), "Python flow scope limit") {
+		t.Fatalf("scope limit lost in the absence of execution calls: %+v", coverage)
+	}
 }
