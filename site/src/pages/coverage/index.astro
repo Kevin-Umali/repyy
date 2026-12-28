@@ -1,4 +1,5 @@
 ---
+import DocsCommand from "../../components/DocsCommand.astro";
 import DocsLayout from "../../layouts/DocsLayout.astro";
 import TermStage from "../../components/TermStage.astro";
 import { getGuide } from "../../data/guides";
@@ -165,9 +166,9 @@ const guide = getGuide("coverage");
               <b role="rowheader">Capabilities and threats</b
               ><span role="cell"
                 >Process launch, dynamic code and imports, deserialization, network and cookie access, decoding, and host lookups are capabilities that ordinary
-                programs use. Alone they report at medium. A threat signal in the same file, such as obfuscation, staged execution, or a known indicator, keeps
-                them high, as does a file that runs automatically, such as <code>setup.py</code>, <code>build.rs</code>, or tool configuration. Decoding keeps
-                code execution in the same file high. <code>--profile comprehensive</code> keeps every capability high.</span
+                programs use. The default balanced profile can reduce uncorroborated high-severity capabilities to medium. A threat signal in the same file
+                or an automatic entry point such as <code>setup.py</code> can preserve high severity. <code>--profile comprehensive</code> skips this
+                corroboration check. File context and routine uses such as a fixed <code>git</code> invocation can still lower severity in either profile.</span
               >
             </div>
             <div role="row">
@@ -212,16 +213,11 @@ const guide = getGuide("coverage");
             <a href="https://docs.github.com/en/actions/how-tos/manage-runners/self-hosted-runners/add-runners">runner warning</a>.
           </p>
           <p>
-            Every finding keeps matched locations, occurrence totals, confidence, disposition, and a stable fingerprint. Display controls such as
+            A finding can describe a whole file or repository without a line number. Reports retain up to 1,000 locations per finding and 25,000 per repository.
+            Check <code>locations_omitted</code> and coverage warnings when the occurrence total exceeds the locations shown. Display controls such as
             <code>--min-severity</code>, <code>--min-confidence</code>, and <code>--detail</code> change what you see, not the verdict or exit code.
           </p>
-          <div class="docs-command">
-            <div>
-              <span>Focus a review</span
-              ><button type="button" data-copy="repyy scan ./repo --min-severity high --min-confidence high --detail review">Copy</button>
-            </div>
-            <code>repyy scan ./repo --min-severity high --min-confidence high --detail review</code>
-          </div>
+          <DocsCommand label="Focus a review" command="repyy scan ./repo --min-severity high --min-confidence high --detail review" />
         </section>
 
         <section
@@ -249,20 +245,15 @@ const guide = getGuide("coverage");
               ><span role="cell">Offline by default; opt in with <code>--registry-check</code> to look up declared npm and PyPI packages</span>
             </div>
           </div>
-          <div class="docs-command">
-            <div>
-              <span>Adjust deliberately</span
-              ><button type="button" data-copy="repyy scan ./repo --timeout 20m --max-files 150000 --max-file-size 104857600">Copy</button>
-            </div>
-            <code>repyy scan ./repo --timeout 20m --max-files 150000 --max-file-size 104857600</code>
-          </div>
+          <DocsCommand label="Adjust deliberately" command="repyy scan ./repo --timeout 20m --max-files 150000 --max-file-size 104857600" />
           <p>
             Review the coverage warnings before relying on a result. Exit code
             <code>2</code> indicates an incomplete target, even if another target completed successfully. See
             <a href="../cli/#exit-codes">the exit-code reference</a> for automation behavior.
           </p>
           <p>
-            Rule evaluation skips text files with more than 250,000 lines. Unreadable or non-regular files, undecodable source or configuration, linked Git metadata,
+            The file count can include files skipped for size. Check <code>coverage.skipped</code> alongside <code>files_scanned</code>.
+            Rule evaluation skips text with more than 250,000 lines, counting a final line without a newline. Unreadable or non-regular files, undecodable source or configuration, linked Git metadata,
             unsafe archive entries, and hidden-markup parser limits can also make coverage incomplete. Hidden HTML and SVG inspection is limited to 250,000
             tokens, 256 levels of nesting, and 64 KiB per hidden-text run. Malformed SVG also marks coverage incomplete. Default dependency and cache exclusions
             can appear as skipped in a complete scan.
@@ -341,8 +332,8 @@ const guide = getGuide("coverage");
           <div class="docs-note">
             <strong>Offline intelligence is explicit</strong>
             <p>
-              Scans never contact the update service or upload repository data. Use
-              <code>repyy intel status</code> to inspect snapshot age; use <code>repyy intel update</code> only when you choose to download a signed public
+              Scans do not contact the update service. The separate <code>--registry-check</code> option sends declared package names to public registries.
+              Use <code>repyy intel status</code> to inspect the snapshot date and <code>repyy intel update</code> only when you choose to download a signed public
               snapshot.
             </p>
           </div>
@@ -351,7 +342,7 @@ const guide = getGuide("coverage");
         <section class="docs-section docs-searchable" id="explain" data-search="rules explain rationale legitimate use matching scope review guidance command">
           <h2>Explain a rule before acting</h2>
           <p>
-            Run <code>repyy rules explain RULE-ID</code> for offline rationale, legitimate-use context, and a review action.
+            Run <code>repyy rules explain RULE-ID</code> for a built-in rule or package indicator. For a custom rule, consult the trusted configuration used for the scan.
             Browse the <a href="/rules/">behavioral rule reference</a> for matching scopes and applicable paths.
             For package indicators, confirm the affected version and advisory source before deciding.
           </p>

@@ -1,4 +1,5 @@
 ---
+import DocsCommand from "../../components/DocsCommand.astro";
 import DocsLayout from "../../layouts/DocsLayout.astro";
 import { getGuide } from "../../data/guides";
 
@@ -20,24 +21,25 @@ const guide = getGuide("isolation");
         <section class="docs-section docs-searchable" id="docker" data-search="docker sandbox ghcr digest release image">
           <h2>Docker: use the signed release image</h2>
           <p>
-            Docker mode is opt-in. Start Docker Desktop on macOS or Windows, or Docker Engine on Linux, and verify the daemon responds to
+            Docker mode requires a release binary with a pinned image digest. A plain <code>go install</code> build lacks that digest and fails preflight
+            even if the image is installed. Start Docker Desktop on macOS or Windows, or Docker Engine on Linux, and verify the daemon responds to
             <code>docker version</code>. Releases with Docker support include <code>repyy-sandbox-image.txt</code> with the exact image reference and digest.
-            Run{" "}
-      <code>repyy version</code>, open the matching release, and use its published digest. Do not substitute mutable <code>latest</code>.
+            Run <code>repyy version</code> on your verified binary and open the matching release. Replace <code>DIGEST</code> in both commands
+            with the 64 hexadecimal characters after <code>sha256:</code> in that file.
           </p>
           <div class="docs-command">
             <div>
               <span>Pull and inspect</span
               ><button
                 type="button"
-                data-copy="docker pull ghcr.io/kevin-umali/repyy-sandbox@sha256:<published-digest>; docker image inspect ghcr.io/kevin-umali/repyy-sandbox@sha256:<published-digest>"
+                data-copy="docker pull ghcr.io/kevin-umali/repyy-sandbox@sha256:DIGEST&#10;docker image inspect ghcr.io/kevin-umali/repyy-sandbox@sha256:DIGEST"
               >
                 Copy
               </button>
             </div>
             <code
-              >docker pull ghcr.io/kevin-umali/repyy-sandbox@sha256:&lt;published-digest&gt;<br />docker image inspect
-              ghcr.io/kevin-umali/repyy-sandbox@sha256:&lt;published-digest&gt;</code
+              >docker pull ghcr.io/kevin-umali/repyy-sandbox@sha256:DIGEST<br />docker image inspect
+              ghcr.io/kevin-umali/repyy-sandbox@sha256:DIGEST</code
             >
           </div>
         </section>
@@ -59,18 +61,10 @@ const guide = getGuide("isolation");
         >
           <h2>Docker with a local folder</h2>
           <p>
-            repyy requests a read-only input mount and <code>--network none</code> for the analysis container, and writes bounded JSON back to the host. The host
-            validates the result and writes the final report.
+            Repyy requests a read-only input mount and <code>--network none</code> for the analysis container. The host accepts up to 16 MiB of JSON
+            per target from the worker, validates the result and writes the final report.
           </p>
-          <div class="docs-command">
-            <div>
-              <span>Local scan</span
-              ><button type="button" data-copy="repyy scan ./untrusted-repository --sandbox=docker --format html --output repyy-docker-report.html">
-                Copy
-              </button>
-            </div>
-            <code>repyy scan ./untrusted-repository --sandbox=docker --format html --output repyy-docker-report.html</code>
-          </div>
+          <DocsCommand label="Local scan" command="repyy scan ./untrusted-repository --sandbox=docker --format html --output repyy-docker-report.html" />
           <p>Keep output in a narrow directory and treat it as sensitive local review data.</p>
         </section>
         <section class="docs-section docs-searchable" id="https" data-search="docker https remote fetch stage shallow clone network credentials token git">
@@ -80,13 +74,7 @@ const guide = getGuide("isolation");
       <code>--network none</code>. The
             host validates the bounded result before rendering the report.
           </p>
-          <div class="docs-command">
-            <div>
-              <span>HTTPS remote</span
-              ><button type="button" data-copy="repyy scan https://github.com/org/repository --sandbox=docker --format html --output report.html">Copy</button>
-            </div>
-            <code>repyy scan https://github.com/org/repository --sandbox=docker --format html --output report.html</code>
-          </div>
+          <DocsCommand label="HTTPS remote" command="repyy scan https://github.com/org/repository --sandbox=docker --format html --output report.html" />
           <p>
             For private HTTPS access, Repyy passes the provider token to the fetch stage separately from the clone URL. The host removes internal checkout
             metadata and rewrites known container paths in diagnostics. Review reports before sharing.
@@ -120,7 +108,7 @@ const guide = getGuide("isolation");
             </div>
             <div role="row"><b role="rowheader">SSH</b><span role="cell">SSH URLs are rejected in Docker mode.</span></div>
             <div role="row">
-              <b role="rowheader">Keep workdir</b><span role="cell"><code>--keep-workdir</code> is rejected to preserve the checkout and credential boundary.</span>
+              <b role="rowheader">Host-only options</b><span role="cell">Docker rejects <code>--keep-workdir</code>, <code>--cache-dir</code> and <code>--registry-check</code>.</span>
             </div>
             </div>
           <p>

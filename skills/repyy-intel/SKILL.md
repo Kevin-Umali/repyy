@@ -28,9 +28,10 @@ repyy rules list --format json
 repyy rules explain IOC-PKG-ADVISORY-ID --format json
 ```
 
-Replace the example advisory ID with the actual finding ID. `rules list` contains
-the active package and file-hash records. An advisory can cover several packages;
-match ecosystem and package identity as well as advisory ID. An explanation of
+Replace the example advisory ID with the actual finding ID. `rules list --format json`
+contains the active package and file-hash records. Terminal output gives only the
+file hash count. An advisory can cover several packages. Match ecosystem and
+package identity as well as advisory ID. An explanation of
 the advisory family is not proof about every package it mentions.
 
 Compare the report's recorded snapshot version/date with the active snapshot.

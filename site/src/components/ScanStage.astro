@@ -81,16 +81,10 @@ const paths = ["package.json", ".github/workflows/ci.yml", ".vscode/tasks.json",
                           <p class="t-d">
                             {f.category} · {f.confidence} confidence
                           </p>
-                          {f.evidence ? (
-                            <p class="ss-code">
-                              <span class="t-d">{f.line}</span>
-                              <span>{f.evidence}</span>
-                            </p>
-                          ) : (
-                            <p class="ss-code">
-                              <span>No LICENSE file at the repository root.</span>
-                            </p>
-                          )}
+                          <p class="ss-code">
+                            {f.line && <span class="t-d">{f.line}</span>}
+                            <span>{f.evidence}</span>
+                          </p>
                         </div>
                       </div>
                     </div>

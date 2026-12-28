@@ -177,7 +177,7 @@ export const guides = [
       },
       {
         id: "suppressions",
-        label: "Suppress one reviewed finding",
+        label: "Suppress reviewed findings",
       },
       {
         id: "review-example",
@@ -459,7 +459,7 @@ export const guides = [
       },
       {
         id: "current-evidence-status",
-        label: "Reviewed v0.5.3 evidence",
+        label: "Release evidence",
       },
       {
         id: "version-and-commit-identity",

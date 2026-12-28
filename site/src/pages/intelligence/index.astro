@@ -1,4 +1,5 @@
 ---
+import DocsCommand from "../../components/DocsCommand.astro";
 import DocsLayout from "../../layouts/DocsLayout.astro";
 import { getGuide } from "../../data/guides";
 
@@ -38,7 +39,7 @@ const guide = getGuide("intelligence");
           </div>
           <p>
             Every release includes an embedded snapshot. A normal host scan uses a verified cached snapshot when it is at least as recent as the embedded copy;
-            older or broken cache data falls back to the embedded copy. Docker scans use the image’s embedded snapshot so they do not read the host cache.
+            older or broken cache data falls back to the embedded copy. Docker analysis uses the image’s embedded snapshot and skips the host cache.
           </p>
         </section>
         <section class="docs-section docs-searchable" id="status" data-search="status snapshot date source embedded cache freshness verification count command">
@@ -47,10 +48,7 @@ const guide = getGuide("intelligence");
             Status is offline. It reports the snapshot version, date, source, freshness, verification state, and indicator counts. Scans record the selected
             snapshot in their reports.
           </p>
-          <div class="docs-command">
-            <div><span>Show active snapshot</span><button type="button" data-copy="repyy intel status">Copy</button></div>
-            <code>repyy intel status</code>
-          </div>
+          <DocsCommand label="Show active snapshot" command="repyy intel status" />
           <div class="docs-note">
             <strong>Use the result in context</strong>
             <p>
@@ -68,10 +66,7 @@ const guide = getGuide("intelligence");
             Scans never contact the update service automatically. Run the explicit update command when you want to download a newer public snapshot from GitHub
             Releases.
           </p>
-          <div class="docs-command">
-            <div><span>Download and activate</span><button type="button" data-copy="repyy intel update">Copy</button></div>
-            <code>repyy intel update</code>
-          </div>
+          <DocsCommand label="Download and activate" command="repyy intel update" />
           <p>
             repyy verifies the Ed25519 signature and validates the snapshot before activating it atomically. An invalid or incomplete update leaves the existing
             verified snapshot in place. The update does not upload source, paths, findings, or file hashes.
@@ -80,30 +75,17 @@ const guide = getGuide("intelligence");
         <section class="docs-section docs-searchable" id="rollback" data-search="rollback previous cache restore no previous snapshot command">
           <h2>Roll back a cached update</h2>
           <p>
-            Rollback restores the previous verified cached snapshot when one exists. It cannot roll back the embedded snapshot or a cache with no previous
-            version.
+            Rollback requires a previous verified cache entry at least as recent as the embedded snapshot. It leaves the embedded snapshot unchanged.
           </p>
-          <div class="docs-command">
-            <div><span>Restore previous cache</span><button type="button" data-copy="repyy intel rollback">Copy</button></div>
-            <code>repyy intel rollback</code>
-          </div>
+          <DocsCommand label="Restore previous cache" command="repyy intel rollback" />
           <p>Run <code>repyy intel status</code> afterward to confirm the active source and date.</p>
         </section>
         <section class="docs-section docs-searchable" id="investigate" data-search="rules explain list check package advisory hash indicator command json">
           <h2>Investigate an indicator</h2>
           <p>Use these commands to understand what is active and why a finding exists. Prefer JSON when preserving an audit record.</p>
-          <div class="docs-command">
-            <div><span>Explain a rule</span><button type="button" data-copy="repyy rules explain EXEC-001">Copy</button></div>
-            <code>repyy rules explain EXEC-001</code>
-          </div>
-          <div class="docs-command">
-            <div><span>Check bundled rules and intel</span><button type="button" data-copy="repyy rules check">Copy</button></div>
-            <code>repyy rules check</code>
-          </div>
-          <div class="docs-command">
-            <div><span>List active indicators</span><button type="button" data-copy="repyy rules list --format json">Copy</button></div>
-            <code>repyy rules list --format json</code>
-          </div>
+          <DocsCommand label="Explain a rule" command="repyy rules explain EXEC-001" />
+          <DocsCommand label="Check bundled rules and intel" command="repyy rules check" />
+          <DocsCommand label="List active indicators" command="repyy rules list --format json" />
           <p>
             For package findings, compare the resolved version and advisory source. An exact published file hash is stronger evidence, but still inspect the
             file’s role and context.

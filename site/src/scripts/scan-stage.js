@@ -8,7 +8,9 @@ const STEPS = {
   review: "Three findings, the most severe first.",
   move: "The arrow keys move through the queue.",
   open: "Enter shows the line that raised it.",
-  export: "Export a report to keep or share.",
+  export: "Choose HTML as the report format.",
+  destination: "Confirm a new file path for the report.",
+  saved: "Open the saved report offline.",
   manual: "Your turn. Click a finding, or use ↑ and ↓.",
 };
 
@@ -133,9 +135,15 @@ export function mountScanStage(root) {
 
       say("export");
       await press("e");
+      await wait(1300);
+      await press("enter");
+      say("destination");
+      await wait(1300);
+      await press("enter");
       await wait(120);
+      say("saved");
       render({ notice: true });
-      await wait(2800);
+      await wait(1700);
 
       await press("q");
       await wait(220);

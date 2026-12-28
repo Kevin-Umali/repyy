@@ -23,7 +23,7 @@ const coverage = { read: 212, findings: 2, skipped: 2 };
 const TICKS = 64;
 const skipped = [
   { at: 0.81, file: "fixtures/model.bin", why: "81 MiB, over --max-file-size" },
-  { at: 0.95, file: "vendor/sdk.zip", why: "nested past archive depth 3" },
+  { at: 0.95, file: "a.zip!b.zip!c.zip!sdk.zip", why: "nested past archive depth 3" },
 ];
 const ticks = Array.from({ length: TICKS }, (_, i) => {
   if (skipped.some((s) => Math.round(s.at * (TICKS - 1)) === i)) return "skip";
@@ -49,11 +49,10 @@ const md = (s: string) =>
   <main id="main">
     <section class="hero" aria-labelledby="hero-title">
       <div class="hero-copy">
-        <p class="hero-news"><a href={release.notes}><b>{release.version}</b> A private cache for repeat scans</a></p>
+        <p class="hero-news"><a href={release.notes}><b>{release.version}</b> Release notes</a></p>
         <h1 id="hero-title">Know what a repository does before you run it.</h1>
         <p class="lede">
-          Repyy reads a checkout without executing anything. It flags install hooks, encoded payloads, credentials and editor tasks, each with the line that
-          raised it.
+          Repyy reads a checkout without running its code. It flags install hooks, encoded payloads, credentials and editor tasks, with line numbers where available.
         </p>
 
         <div class="install" data-tabs>
@@ -87,9 +86,9 @@ const md = (s: string) =>
       <header class="band-row">
         <div>
           <p class="eyebrow">The review screen</p>
-          <h2 id="demo-title">Every finding comes with the line that raised it.</h2>
+          <h2 id="demo-title">Inspect a finding and its evidence.</h2>
         </div>
-        <p>This is the real terminal review. It plays on its own until you click a finding or press an arrow key.</p>
+        <p>This replay of a terminal review plays on its own until you click a finding or press an arrow key.</p>
       </header>
       <div class="demo-stage">
         <span class="pixel" style="--x: 0; --y: 0" aria-hidden="true"></span>
@@ -105,14 +104,13 @@ const md = (s: string) =>
     <section class="band surfaces" id="surfaces" aria-labelledby="surfaces-title">
       <div class="band-copy">
         <p class="eyebrow">What it reads</p>
-        <h2 id="surfaces-title">The files that run without asking.</h2>
+        <h2 id="surfaces-title">Files Repyy checks before you run a project.</h2>
         <p>
-          Install scripts, git hooks, CI workflows, editor tasks and agent instructions all run before you have read a line of <code>src/</code>. Repyy reads
-          them first.
+          Install scripts, Git hooks, CI workflows and editor tasks can run automatically. Repyy also checks agent instructions, credentials and archives.
         </p>
         <div class="stat">
           <b>{tree.length}</b>
-          <span>places code can run before you open <code>src/</code></span>
+          <span>example paths in this checkout</span>
         </div>
         <p><a class="link-arrow" href="/coverage/">See detection coverage</a></p>
       </div>
@@ -146,13 +144,13 @@ const md = (s: string) =>
           <p class="eyebrow">Report formats</p>
           <h2 id="formats-title">One scan, four ways to read it.</h2>
         </div>
-        <p>Run the scan once. Read it in the terminal, hand it to an agent, upload it to code scanning, or keep it as a file.</p>
+        <p>Save the scan as JSON and use <a href="/cli/#report-command">repyy report</a> to render terminal, SARIF or HTML output. These previews are abridged.</p>
       </header>
 
       <div class="fanout">
         <div class="fanout-source">
           <p class="fanout-label">One scan</p>
-          <code><span class="t-a">$</span> repyy scan ./take-home</code>
+          <code><span class="t-a">$</span> repyy scan ./take-home --format json --output scan.json</code>
           <dl>
             <div><dt>files</dt><dd>214</dd></div>
             <div><dt>findings</dt><dd>2</dd></div>
@@ -237,8 +235,8 @@ const md = (s: string) =>
           </div>
         </article>
         <article>
-          <h3>Limits you set</h3>
-          <p>Hitting any of them marks the scan incomplete instead of passing quietly.</p>
+          <h3>Default scan limits</h3>
+          <p>Exceeding a limit marks the scan incomplete.</p>
           <dl class="limit-list">
             {
               limits.map(([flag, value, scope]) => (

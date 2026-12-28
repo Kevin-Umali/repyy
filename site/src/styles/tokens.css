@@ -45,8 +45,6 @@
   --ease-out: var(--ease-smooth-out);
   --duration-quick: 150ms;
   --duration-fast: 250ms;
-  --duration-stagger: 40ms;
-  --stagger-step: var(--duration-stagger);
   --blur-small: 2px;
   --muted: #68686d;
   font: 100%/1.5 var(--font-ui);

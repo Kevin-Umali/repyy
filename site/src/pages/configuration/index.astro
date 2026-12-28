@@ -1,4 +1,5 @@
 ---
+import DocsCommand from "../../components/DocsCommand.astro";
 import DocsLayout from "../../layouts/DocsLayout.astro";
 import { getGuide } from "../../data/guides";
 
@@ -47,10 +48,7 @@ version: 1
 rules: []
 suppressions: []</pre
           >
-          <div class="docs-command">
-            <div><span>Save as policy.yaml, then validate</span><button type="button" data-copy="repyy rules validate policy.yaml">Copy</button></div>
-            <code>repyy rules validate policy.yaml</code>
-          </div>
+          <DocsCommand label="Save as policy.yaml, then validate" command="repyy rules validate policy.yaml" />
           <p>
             Validation checks YAML syntax, the version, rule fields, regular expressions, required suppression fields, and suppression expiry dates. It does not scan a
             target.
@@ -82,18 +80,7 @@ suppressions: []</pre
               </div>
             </article>
           </div>
-          <div class="docs-command">
-            <div>
-              <span>Complete workflow</span
-              ><button
-                type="button"
-                data-copy="repyy rules validate policy.yaml &amp;&amp; repyy scan ./checkout --config policy.yaml --format html --output review.html"
-              >
-                Copy
-              </button>
-            </div>
-            <code>repyy rules validate policy.yaml &amp;&amp; repyy scan ./checkout --config policy.yaml --format html --output review.html</code>
-          </div>
+          <DocsCommand label="Complete workflow" command={"repyy rules validate policy.yaml && repyy scan ./checkout --config policy.yaml --format html --output review.html"} />
         </section>
 
         <section
@@ -103,7 +90,7 @@ suppressions: []</pre
         >
           <h2>Custom rule fields</h2>
           <p>
-            The required fields define the match. Optional fields add context or narrow matching.
+            Give each rule a distinct ID and a nonempty <code>pattern</code>.
           </p>
           <div class="docs-table compact" role="table" aria-label="Custom rule fields">
             <div role="row">
@@ -114,14 +101,16 @@ suppressions: []</pre
             </div>
             <div role="row">
               <b role="rowheader">Matching</b
-              ><span role="cell"><code>globs</code> limits file paths; <code>match_scope</code> is <code>raw</code> (default) or <code>code</code>.</span>
+              ><span role="cell"><code>pattern</code> is a Go regular expression.
+                <code>globs</code> limits file paths. <code>match_scope</code> is <code>raw</code> (default) or <code>code</code>.</span>
             </div>
             <div role="row">
               <b role="rowheader">Review context</b
               ><span role="cell"><code>remediation</code>, <code>rationale</code>, <code>legitimate_use</code>, and <code>disposition</code>.</span>
             </div>
             <div role="row">
-              <b role="rowheader">Advanced</b><span role="cell"><code>allow_context_downgrade</code> controls whether context can lower confidence.</span>
+              <b role="rowheader">Advanced</b><span role="cell"><code>allow_context_downgrade</code> lets context cap severity at medium, set confidence to low
+                and mark the finding informational. This can change the exit code. It defaults to true except for IDs starting with <code>IOC-</code> or <code>SECRET-</code>.</span>
             </div>
           </div>
           <p>
@@ -134,8 +123,8 @@ suppressions: []</pre
         <section class="docs-section docs-searchable" id="rule-walkthrough" data-search="rule walkthrough regex pattern globs organization policy yaml example">
           <h2>Walk through a custom rule</h2>
           <p>
-            This example flags an unapproved bootstrap host only in shell and PowerShell files. The pattern is a regular expression, so punctuation that has
-            regex meaning must be escaped.
+            This rule flags an unapproved bootstrap host in shell and PowerShell files. Escape literal dots in the regular expression with a backslash.
+            The validator rejects missing or empty patterns and malformed file globs.
           </p>
           <pre class="docs-example" aria-label="Custom rule YAML">
 version: 1
@@ -157,13 +146,7 @@ rules:
             <code>globs</code> applies to file names or paths using case-insensitive comparisons. <code>raw</code> checks comments and strings as well as code;
             see <a href="#scope">matching scopes</a> to choose how comments and literals are handled.
           </p>
-          <div class="docs-command">
-            <div>
-              <span>Validate then use it</span
-              ><button type="button" data-copy="repyy rules validate policy.yaml &amp;&amp; repyy scan ./repo --config policy.yaml">Copy</button>
-            </div>
-            <code>repyy rules validate policy.yaml &amp;&amp; repyy scan ./repo --config policy.yaml</code>
-          </div>
+          <DocsCommand label="Validate then use it" command={"repyy rules validate policy.yaml && repyy scan ./repo --config policy.yaml"} />
         </section>
 
         <section class="docs-section docs-searchable" id="scope" data-search="match scope raw code structured custom rule comments strings executable">
@@ -175,7 +158,7 @@ rules:
             </div>
             <div role="row">
               <b role="rowheader"><code>code</code></b
-              ><span role="cell">Restricts a custom rule to executable code according to the scanner’s code extraction.</span>
+              ><span role="cell">Masks common comments and string literals for supported extensions. Other files, including Markdown, are checked as raw text.</span>
             </div>
             <div role="row">
               <b role="rowheader"><code>structured</code></b
@@ -183,8 +166,8 @@ rules:
             </div>
           </div>
           <p>
-            Start with <code>raw</code> when the policy concerns a literal anywhere in a file. Choose <code>code</code> when comments, examples, or
-            documentation would create noise. Test the choice against representative files before adopting the rule.
+            Start with <code>raw</code> for a literal such as a hostname inside quotes. Use <code>globs</code> to select the files in scope.
+            Test both matching and benign examples before adopting the rule.
           </p>
         </section>
 
@@ -198,15 +181,12 @@ rules:
             A suppression names either one finding's fingerprint, or a rule and a path. Save a JSON scan, copy the fingerprint or the rule ID and path, record
             why the match is acceptable, and add the exception to the trusted file.
           </p>
-          <div class="docs-command">
-            <div><span>Save JSON evidence</span><button type="button" data-copy="repyy scan ./repo --format json --output scan.json">Copy</button></div>
-            <code>repyy scan ./repo --format json --output scan.json</code>
-          </div>
+          <DocsCommand label="Save JSON evidence" command="repyy scan ./repo --format json --output scan.json" />
           <p>
-            A fingerprint includes the line number, so it stops matching when lines above the finding change. A <code>rule</code> with a
-            <code>path</code> keeps matching after edits. The path is a glob such as <code>scripts/*.js</code>, or ends in <code>/**</code> to cover a
-            directory. A rule always needs a path. Every suppression needs a <code>reason</code>. <code>expires</code> is optional and must be an ISO
-            calendar date in <code>YYYY-MM-DD</code> form. Once expired, the suppression stops being active automatically.
+            Many fingerprints include the starting line and can change when a finding moves. A <code>rule</code> with a <code>path</code> can suppress
+            multiple findings across edits. Paths are case-sensitive. Use a glob such as <code>scripts/*.js</code> for one directory or a literal directory
+            followed by <code>/**</code> for its entire subtree. Every suppression needs a nonblank <code>reason</code>. An optional <code>expires</code> date in
+            <code>YYYY-MM-DD</code> form keeps it active through that UTC day.
           </p>
           <pre class="docs-example" aria-label="Suppression YAML">
 version: 1
@@ -218,7 +198,7 @@ suppressions:
     path: 'tests/certs/**'
     reason: 'TLS keys generated for the test suite.'</pre
           >
-          <p>A suppression does not remove the underlying rule or change unrelated findings. Keep the scope narrow and re-review it before its expiry.</p>
+          <p>Repyy removes suppressed findings before computing the verdict and exit code. Check all grouped occurrences before suppressing a finding.</p>
         </section>
 
         <section class="docs-section docs-searchable" id="review-example" data-search="suppression example review finding fingerprint workflow complete yaml">
@@ -266,18 +246,15 @@ suppressions:
         >
           <h2>Limits and validation errors</h2>
           <p>
-            Configuration errors return exit code <code>3</code>. Common causes are a version other than <code>1</code>, malformed YAML, an invalid regular
-            expression, <code>structured</code> match scope on a custom rule, an unsupported enum value, or a suppression missing its fingerprint, reason, or
-            valid date.
+            Invalid configuration returns exit code <code>3</code> from <code>scan</code> or <code>rules validate</code>. Check the YAML, version, regular
+            expressions, match scope and allowed values. A suppression needs a reason and exactly one selector, either a fingerprint or a rule with a path.
+            Check the date format if you supplied <code>expires</code>.
           </p>
           <p>
-            Fix the YAML and rerun <code>repyy rules validate</code> before scanning. A valid configuration does not guarantee that a target scan will complete;
-            timeouts, permissions, file limits, archive limits, or sandbox failures still produce incomplete coverage and exit code <code>2</code>.
+            Fix the YAML and rerun <code>repyy rules validate policy.yaml</code> before scanning. Docker preflight errors also return <code>3</code>.
+            If a target times out or hits a file or archive limit during scanning, check coverage and expect exit code <code>2</code>.
           </p>
-          <div class="docs-command">
-            <div><span>Validate only</span><button type="button" data-copy="repyy rules validate policy.yaml">Copy</button></div>
-            <code>repyy rules validate policy.yaml</code>
-          </div>
+          <DocsCommand label="Validate only" command="repyy rules validate policy.yaml" />
           <p>
             For the complete command list, see the <a href="../cli/">CLI reference ↗</a>. For installation, reports, Docker, and the trust model, return to the
             <a href="../docs/">documentation home ↗</a>.

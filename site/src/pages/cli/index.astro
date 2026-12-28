@@ -1,4 +1,5 @@
 ---
+import DocsCommand from "../../components/DocsCommand.astro";
 import DocsLayout from "../../layouts/DocsLayout.astro";
 import TermStage from "../../components/TermStage.astro";
 import { getGuide } from "../../data/guides";
@@ -19,7 +20,7 @@ repyy
 repyy scan [options] &lt;path-or-git-url&gt;...
 repyy report [options] &lt;report.json|-&gt;
 repyy report --format tui
-repyy guard [scan options] [--format text|json] [--command CMD | -- CMD...]
+repyy guard [scan options] [--cwd DIR] [--allow-incomplete] [--format text|json] [--command CMD | -- CMD...]
 repyy mcp [scan options]
 repyy rules validate &lt;rules.yaml&gt;
 repyy rules check
@@ -29,14 +30,18 @@ repyy rules explain &lt;rule-id&gt; [--format terminal|json]
 repyy intel status [--format terminal|json]
 repyy intel update
 repyy intel rollback
+repyy intel export
 repyy version</pre
           >
           <p>
-            Flags can appear before or after targets. A value flag accepts either a space or an equals sign, for example <code>--format html</code> and
-            <code>--format=html</code>. Boolean flags such as <code>--include-dependencies</code> do not take a value.
+            For <code>scan</code> and <code>report</code>, flags can appear before or after the input. Use <code>--format html</code> or
+            <code>--format=html</code>. Boolean scan flags stand alone or use an equals sign, as in <code>--include-dependencies=false</code>.
+            A separate <code>false</code> becomes another target. For <code>rules</code> and <code>intel status</code>, put
+            <code>--format json</code> at the end with a space between the flag and value.
           </p>
           <p>
-            <code>guard</code> and <code>mcp</code> connect Repyy to coding agents. Setup for each harness is in the
+            <code>guard</code> and <code>mcp</code> take their targets from commands or tool calls. Both reject <code>--file</code> and
+            <code>--output</code>. Only <code>guard</code> accepts <code>--format</code> here. Setup for each harness is in the
             <a href="/agent-skill/#mcp">agent integration guide</a>.
           </p>
         </section>
@@ -46,26 +51,17 @@ repyy version</pre
           <p>
             Run this from the directory that contains your checkout. Replace <code>./project</code> with its path.
           </p>
-          <div class="docs-command">
-            <div><span>Local folder</span><button type="button" data-copy="repyy scan ./project">Copy</button></div>
-            <code>repyy scan ./project</code>
-          </div>
+          <DocsCommand label="Local folder" command="repyy scan ./project" />
           <p>
             A scan in an interactive terminal opens the <a href="#interactive-review">interactive review</a>. Use an absolute path when the target is elsewhere
-            and quote paths containing spaces.
+            and quote paths containing spaces. Place <code>--</code> before a target that starts with a dash, as in <code>repyy scan -- -project</code>.
           </p>
-          <div class="docs-command">
-            <div><span>Path with spaces</span><button type="button" data-copy="repyy scan '/Users/me/Code/Take home assignment'">Copy</button></div>
-            <code>repyy scan '/Users/me/Code/Take home assignment'</code>
-          </div>
+          <DocsCommand label="Path with spaces" command="repyy scan '/Users/me/Code/Take home assignment'" />
           <p>
             Remote targets are Git URLs. Host mode needs Git; HTTPS private remotes use the matching provider token in the process environment. Keep credentials
             out of URLs.
           </p>
-          <div class="docs-command">
-            <div><span>Remote repository</span><button type="button" data-copy="repyy scan https://github.com/org/repo">Copy</button></div>
-            <code>repyy scan https://github.com/org/repo</code>
-          </div>
+          <DocsCommand label="Remote repository" command="repyy scan https://github.com/org/repo" />
         </section>
 
         <section class="docs-section docs-searchable" id="interactive-review" data-search="tui interactive terminal review keyboard shortcuts findings coverage">
@@ -75,10 +71,7 @@ repyy version</pre
             Interactive review is available in{" "}
             <a href="https://github.com/Kevin-Umali/repyy/releases/tag/v0.7.3">Repyy v0.7.3</a> and later.
           </p>
-          <div class="docs-command">
-            <div><span>Scan and review</span><button type="button" data-copy="repyy scan ./checkout --format tui">Copy</button></div>
-            <code>repyy scan ./checkout --format tui</code>
-          </div>
+          <DocsCommand label="Scan and review" command="repyy scan ./checkout --format tui" />
           <TermStage
             flow="inspect"
             caption="A replay of interactive review: open a finding with Enter, step to the next one with ], open the handoff brief with h, go back with Esc, and open the coverage tab with 3."
@@ -89,8 +82,8 @@ repyy version</pre
             <kbd>e</kbd> to export, or <kbd>?</kbd> for every key. You can also click tabs and rows and scroll with the mouse wheel.
           </p>
           <p>
-            Press <kbd>y</kbd> to copy the selected finding's <code>file:line</code>, and <kbd>h</kbd> for a Markdown handoff brief you can paste into an issue
-            or give to a coding agent; <kbd>y</kbd> copies the brief. The brief lists every finding, including those hidden by display options. Press
+            Press <kbd>y</kbd> to copy the selected finding's path and line if available, and <kbd>h</kbd> for a Markdown handoff brief you can paste into an issue
+            or give to a coding agent. Press <kbd>y</kbd> to copy the brief. It lists every finding for the selected repository, including those hidden by display options. Press
             <kbd>l</kbd> from a finding for evidence locations, <kbd>n</kbd> for session notes, and <kbd>t</kbd> for a five-minute reminder. <kbd>r</kbd> and
             <kbd>c</kbd> also open repositories and coverage. Press <kbd>Esc</kbd> to go back or <kbd>q</kbd> to exit.
           </p>
@@ -126,10 +119,7 @@ repyy version</pre
               </a>
             </figure>
           </div>
-          <div class="docs-command">
-            <div><span>Open a saved scan</span><button type="button" data-copy="repyy report scan.json --format tui">Copy</button></div>
-            <code>repyy report scan.json --format tui</code>
-          </div>
+          <DocsCommand label="Open a saved scan" command="repyy report scan.json --format tui" />
           <p>
             Interactive review requires terminal stdin and stdout. With those terminals, <code>scan</code> defaults to TUI when you omit <code>--format</code>
             and <code>--output</code> and <code>CI</code> is empty, <code>false</code>, or <code>0</code>. To request TUI explicitly in CI, pass
@@ -144,7 +134,7 @@ repyy version</pre
         >
           <h2>Targets and target files</h2>
           <p>
-            Pass one or more local directories and Git URLs. Command-line targets are processed first. Add <code>--file</code> to append a UTF-8 text list, one
+            Pass one or more local directories and Git URLs. Results retain input order even when scans run concurrently. Add <code>--file</code> to append a text list, one
             path or URL per line; blank lines and lines whose first non-whitespace character is <code>#</code> are ignored.
           </p>
           <pre class="docs-example" aria-label="Example targets.txt">
@@ -152,18 +142,13 @@ repyy version</pre
 ./assignment-a
 https://github.com/org/assignment-b</pre
           >
-          <div class="docs-command">
-            <div><span>Several targets</span><button type="button" data-copy="repyy scan ./repo-a ./repo-b --file targets.txt --jobs 4">Copy</button></div>
-            <code>repyy scan ./repo-a ./repo-b --file targets.txt --jobs 4</code>
-          </div>
+          <DocsCommand label="Several targets" command="repyy scan ./repo-a ./repo-b --file targets.txt --jobs 4" />
           <p>
             <code>--jobs</code> controls concurrent repositories, from 1 through 128, with a default of 4. Docker uses no more than four effective workers.
-            Remote history is shallow by default: use <code>--history 20</code> or <code>--history all</code> when earlier commits matter.
+            Remote clones default to depth 1. <code>--history 20</code> and <code>--history all</code> change how much history Git fetches.
+            Repyy scans the checked-out tree only, even with <code>--history all</code>.
           </p>
-          <div class="docs-command">
-            <div><span>Inspect history</span><button type="button" data-copy="repyy scan https://github.com/org/repo --history 20">Copy</button></div>
-            <code>repyy scan https://github.com/org/repo --history 20</code>
-          </div>
+          <DocsCommand label="Set clone depth" command="repyy scan https://github.com/org/repo --history 20" />
           <p>
             Host-mode remote checkouts are temporary and removed after the scan. Add
             <code>--keep-workdir</code> to retain one for follow-up review. This option is rejected with Docker.
@@ -182,12 +167,12 @@ https://github.com/org/assignment-b</pre
               <code>tui</code>, <code>terminal</code>, <code>json</code>, <code>sarif</code>, or <code>html</code>. The default is <code>tui</code> during
               interactive use without <code>--output</code>, and <code>terminal</code> otherwise.
             </span>
-            <code>--output PATH</code><span>Write a text or file format to a path such as <code>review.html</code>.</span>
+            <code>--output PATH</code><span>Write to a path such as <code>review.html</code>, replacing an existing file. Incompatible with <code>--format tui</code>.</span>
             <code>--jobs N</code><span>Concurrent repositories, 1–128; default <code>4</code>. Docker caps effective concurrency at 4.</span>
             <code>--cache-dir PATH</code><span>
               Reuse file analysis across host scans on Unix. Choose a private directory outside every scan target. Repyy checks file contents on each scan.
               After a scan finishes walking the repository, it can reuse completed files even if other files were skipped.
-              Each new scan retries incomplete files. Cancelled scans leave the previous cache intact. The cache is off by default.
+              Each new scan retries incomplete files. Cancelled scans leave the previous cache intact. The cache is off by default and bypassed with <code>--registry-check</code>.
             </span>
             <code>--config PATH</code
             ><span>Load a reviewed version-1 YAML file with custom rules and suppressions. See <a href="../configuration/">configuration</a>.</span>
@@ -205,7 +190,7 @@ https://github.com/org/assignment-b</pre
             <code>--keep-workdir</code><span>Keep a host-mode remote checkout. Unsupported with <code>--sandbox docker</code>.</span>
             <code>--sandbox host|docker</code
             ><span
-              ><code>host</code> is default. Docker requires a running daemon and the verified release-matched image. <code>vm</code> and <code>auto</code> are
+              ><code>host</code> is default. Docker requires a release binary with an embedded image digest, a running daemon and the verified matching image. <code>vm</code> and <code>auto</code> are
               unavailable.</span
             >
             <code>--fail-on LEVEL</code
@@ -213,14 +198,14 @@ https://github.com/org/assignment-b</pre
             <code>--profile balanced|comprehensive</code
             ><span
               ><code>balanced</code> (default) reports a capability such as process launch at medium unless a threat signal or an auto-run file
-              corroborates it. <code>comprehensive</code> keeps every capability at its rule severity, for audits that review each one.</span
+              corroborates it. <code>comprehensive</code> skips that adjustment. Both profiles can still lower severity for routine uses and file context.</span
             >
             <code>--timeout DURATION</code
             ><span>Per-repository limit; default <code>10m</code>. Use positive durations such as <code>30s</code>, <code>20m</code>, or <code>1h</code>.</span>
             <code>--max-files N</code><span>Maximum files per repository; default <code>100000</code>.</span> <code>--max-file-size BYTES</code
-            ><span>Maximum bytes read from one file; default <code>52428800</code> (50 MiB).</span> <code>--detail MODE</code
-            ><span><code>summary</code>, <code>review</code> (default), or <code>all</code> controls displayed detail.</span> <code>--progress MODE</code
-            ><span><code>auto</code> (default), <code>plain</code>, or <code>quiet</code>. JSON and SARIF default to quiet progress.</span>
+            ><span>Positive integer byte limit per file. The default is <code>52428800</code> (50 MiB). Omit unit suffixes.</span> <code>--detail MODE</code
+            ><span><code>summary</code> hides the finding list. <code>review</code> (default) hides informational findings. <code>all</code> includes them.</span> <code>--progress MODE</code
+            ><span><code>auto</code> (default), <code>plain</code>, or <code>quiet</code>. Auto is quiet for JSON, SARIF and HTML on stdout. With <code>--output</code>, progress can appear on terminal stderr.</span>
             <code>--color MODE</code
             ><span><code>auto</code> (default), <code>always</code>, or <code>never</code>. <code>NO_COLOR</code> is honored in auto mode.</span>
             <code>--min-severity LEVEL</code
@@ -233,8 +218,8 @@ https://github.com/org/assignment-b</pre
             <code>--group-by FIELD</code><span>Group terminal output by <code>severity</code> (default), <code>file</code>, or <code>rule</code>.</span>
           </div>
           <p>
-            Display filters do not hide findings from the verdict or change the exit policy. Use
-            <code>--fail-on</code> for policy.
+            Detail and minimum severity and confidence filters affect the terminal and TUI lists. The minimums still apply with <code>--detail all</code>.
+            JSON, SARIF and HTML retain the findings. Use <code>--fail-on</code> to set the exit threshold.
           </p>
           <p>
             File and archive limits apply after remote checkout. Host-mode Git cloning has a per-repository timeout but no byte or disk quota before checkout;
@@ -247,33 +232,26 @@ https://github.com/org/assignment-b</pre
           <div class="recipe-grid">
             <article>
               <h3>Save a private review</h3>
-              <code>repyy scan ./checkout --format html --output review.html</code
-              ><button type="button" data-copy="repyy scan ./checkout --format html --output review.html">Copy command</button>
+              <DocsCommand command="repyy scan ./checkout --format html --output review.html" />
             </article>
             <article>
               <h3>Archive structured evidence</h3>
-              <code>repyy scan ./checkout --format json --output scan.json</code
-              ><button type="button" data-copy="repyy scan ./checkout --format json --output scan.json">Copy command</button>
+              <DocsCommand command="repyy scan ./checkout --format json --output scan.json" />
             </article>
             <article>
               <h3>Save SARIF in CI</h3>
               <p>Use medium severity as the failure threshold.</p>
-              <code>repyy scan . --format sarif --output repyy.sarif --fail-on medium --progress quiet --color never</code
-              ><button type="button" data-copy="repyy scan . --format sarif --output repyy.sarif --fail-on medium --progress quiet --color never">
-                Copy command
-              </button>
+              <DocsCommand command="repyy scan . --format sarif --output repyy.sarif --fail-on medium --progress quiet --color never" />
             </article>
             <article>
               <h3>Scan with Docker</h3>
               <p>Pull and verify the matching release image first.</p>
-              <code>repyy scan ./repo --sandbox docker --format html --output report.html</code
-              ><button type="button" data-copy="repyy scan ./repo --sandbox docker --format html --output report.html">Copy command</button>
+              <DocsCommand command="repyy scan ./repo --sandbox docker --format html --output report.html" />
             </article>
             <article>
               <h3>Include dependencies</h3>
               <p>Group findings by file.</p>
-              <code>repyy scan . --include-dependencies --detail all --group-by file</code
-              ><button type="button" data-copy="repyy scan . --include-dependencies --detail all --group-by file">Copy command</button>
+              <DocsCommand command="repyy scan . --format terminal --include-dependencies --detail all --group-by file" />
             </article>
           </div>
         </section>
@@ -310,25 +288,18 @@ https://github.com/org/assignment-b</pre
           <h2>Render a saved JSON report</h2>
           <p>
             <code>repyy report</code> reads a repyy JSON scan without rescanning source. Pass a JSON file, use <code>-</code> for standard input, or run
-            <code>repyy report</code> in an interactive terminal to open the report picker. A saved file opens in the interactive review by default in a
-            terminal session. Noninteractive output defaults to HTML.
+            <code>repyy report</code> in an interactive terminal to open the report picker. A saved file follows the same
+            <a href="#interactive-review">interactive defaults as scan</a>. Otherwise the default is HTML, including with <code>--output</code> or stdin.
+            TUI requires a regular JSON file and cannot read from <code>-</code>.
           </p>
-          <div class="docs-command">
-            <div><span>Render HTML</span><button type="button" data-copy="repyy report scan.json --format html --output review.html">Copy</button></div>
-            <code>repyy report scan.json --format html --output review.html</code>
-          </div>
-          <div class="docs-command">
-            <div>
-              <span>Render from stdin</span><button type="button" data-copy="cat scan.json | repyy report - --format sarif --output results.sarif">Copy</button>
-            </div>
-            <code>cat scan.json | repyy report - --format sarif --output results.sarif</code>
-          </div>
+          <DocsCommand label="Render HTML" command="repyy report scan.json --format html --output review.html" />
+          <DocsCommand label="Render from stdin" command="cat scan.json | repyy report - --format sarif --output results.sarif" />
           <p>
             Report options are <code>--format terminal|html|sarif|tui</code>, <code>--output PATH</code>, <code>--detail summary|review|all</code>,
             <code>--color auto|always|never</code>, <code>--min-severity</code>, <code>--min-confidence</code>, and <code>--group-by severity|file|rule</code>.
-            Filters affect presentation only. Input must be valid repyy JSON no larger than 64 MiB; repyy rejects a verdict that conflicts with findings or
+            Filters affect presentation only. Use valid Repyy JSON no larger than 64 MiB. Repyy rejects impossible counts and verdicts that conflict with findings or
             coverage. Rendering returns code <code>2</code> for incomplete coverage, <code>1</code> for a high or critical finding, and
-            <code>0</code> otherwise. Invalid input returns <code>3</code>.
+            <code>0</code> otherwise. A write failure returns <code>2</code>. Invalid input returns <code>3</code>.
           </p>
           <p>
             Only render JSON from a scan you trust. Verdict validation catches contradictions inside a report, but JSON is not signed and cannot reveal findings
@@ -349,7 +320,7 @@ https://github.com/org/assignment-b</pre
             </div>
             <div role="row">
               <b role="rowheader"><code>repyy rules list</code></b
-              ><span role="cell">List active indicators; add <code>--format json</code> for machine-readable output.</span>
+              ><span role="cell">List active package indicators and the file hash count. Add <code>--format json</code> to see individual file hashes.</span>
             </div>
             <div role="row">
               <b role="rowheader"><code>repyy rules catalog</code></b
@@ -357,13 +328,10 @@ https://github.com/org/assignment-b</pre
             </div>
             <div role="row">
               <b role="rowheader"><code>repyy rules explain RULE-ID</code></b
-              ><span role="cell">Show rationale, scope, legitimate-use context, and review guidance; supports <code>--format json</code>.</span>
+              ><span role="cell">Explain a built-in rule or package indicator. For custom rules, read the trusted YAML used for the scan.</span>
             </div>
           </div>
-          <div class="docs-command">
-            <div><span>Explain a finding rule</span><button type="button" data-copy="repyy rules explain EXEC-001">Copy</button></div>
-            <code>repyy rules explain EXEC-001</code>
-          </div>
+          <DocsCommand label="Explain a finding rule" command="repyy rules explain EXEC-001" />
         </section>
 
         <section class="docs-section docs-searchable" id="intel" data-search="intel intelligence status update rollback signed snapshot cache">
@@ -372,7 +340,7 @@ https://github.com/org/assignment-b</pre
           <div class="docs-table compact" role="table" aria-label="Intelligence commands">
             <div role="row">
               <b role="rowheader"><code>repyy intel status</code></b
-              ><span role="cell">Show active snapshot version, age, and source; supports <code>--format json</code>.</span>
+              ><span role="cell">Show active snapshot version, date, freshness and source. Supports <code>--format json</code>.</span>
             </div>
             <div role="row">
               <b role="rowheader"><code>repyy intel update</code></b
@@ -382,16 +350,17 @@ https://github.com/org/assignment-b</pre
               <b role="rowheader"><code>repyy intel rollback</code></b
               ><span role="cell">Restore the previous verified cached snapshot.</span>
             </div>
+            <div role="row">
+              <b role="rowheader"><code>repyy intel export</code></b
+              ><span role="cell">Write the embedded snapshot as JSON, even when a newer cached snapshot is active.</span>
+            </div>
           </div>
-          <div class="docs-command">
-            <div><span>Check the active snapshot</span><button type="button" data-copy="repyy intel status">Copy</button></div>
-            <code>repyy intel status</code>
-          </div>
+          <DocsCommand label="Check the active snapshot" command="repyy intel status" />
         </section>
 
         <section class="docs-section docs-searchable" id="exit-codes" data-search="exit codes zero one two three verdict incomplete fail threshold invalid">
           <h2>Exit codes and verdicts</h2>
-          <p>Use the exit code in scripts and check the report for findings and coverage.</p>
+          <p>These codes apply to <code>scan</code> and <code>report</code>. The <a href="/agent-skill/#guard">guard hook</a> uses 0 to allow and 2 to block.</p>
           <div class="exit-grid">
             <div>
               <strong>0</strong
@@ -401,10 +370,10 @@ https://github.com/org/assignment-b</pre
               <strong>1</strong><span>A finding reached the configured <code>--fail-on</code> threshold.</span>
             </div>
             <div>
-              <strong>2</strong><span>A target was not fully scanned or another runtime error occurred. In a mixed scan, this takes priority over code 1.</span>
+              <strong>2</strong><span>A target was not fully scanned or a runtime error occurred, such as a failed report write. In a mixed scan, this takes priority over code 1.</span>
             </div>
             <div>
-              <strong>3</strong><span>The command, flag, report input, or configuration was invalid; Docker preflight errors stop before scanning.</span>
+              <strong>3</strong><span>Invalid command, flag, input or configuration, or a Docker preflight failure.</span>
             </div>
             <div>
               <strong>130</strong><span>An interactive scan or report was canceled.</span>
@@ -429,12 +398,12 @@ https://github.com/org/assignment-b</pre
             </div>
             <div role="row">
               <b role="rowheader">Remote URL fails</b
-              ><span role="cell">Check <code>git --version</code>, the URL, and the matching provider token. Never put credentials in the URL.</span>
+              ><span role="cell">Check <code>git --version</code> for host scans. Use a clone URL without credentials, query strings or fragments. Check the matching provider token or SSH agent.</span>
             </div>
             <div role="row">
               <b role="rowheader">Docker preflight fails</b
               ><span role="cell"
-                >Start Docker, pull the digest from the matching release, and verify its signature. repyy does not fall back to host mode.</span
+                >If the image is unavailable in this build, install a release binary. Start Docker and <a href="/isolation/">pull and verify the matching image</a>. Repyy does not fall back to host mode.</span
               >
             </div>
             <div role="row">

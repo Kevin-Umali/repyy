@@ -25,9 +25,12 @@ brew install --cask Kevin-Umali/tap/repyy
 scoop bucket add repyy https://github.com/Kevin-Umali/scoop-bucket
 scoop install repyy/repyy
 
-# Any platform with Go
+# Host scans on any platform with Go
 go install github.com/Kevin-Umali/repyy/cmd/repyy@latest
 ```
+
+For Go installs, add the directory printed by `go env GOBIN` to `PATH`. If it prints nothing,
+use the `bin` directory under the first path in `go env GOPATH`. For [Docker scans](https://repyy.dev/isolation/), use a release binary with the matching image digest embedded.
 
 Scan a local checkout and review the findings in your terminal.
 
@@ -38,7 +41,7 @@ repyy scan ./unfamiliar-repository --format tui
 
 Press Enter to inspect a finding, `h` for a Markdown handoff brief, `e` to export the report, or `?` for every key. [Interactive review controls](https://repyy.dev/cli/#interactive-review)
 
-To save an HTML report from the command line, run the scan with an output path.
+To save an HTML report from the command line, choose a new output path. `--output` replaces an existing file.
 
 ```sh
 repyy scan ./unfamiliar-repository --format html --output repyy-report.html
@@ -60,9 +63,13 @@ The installer needs Node/npm, Git, and network access. [Agent skill setup and op
 
 ## Contributing
 
+Check the [build and test prerequisites](CONTRIBUTING.md#before-you-start) first.
+
 ```sh
 git clone https://github.com/Kevin-Umali/repyy.git
 cd repyy
+make build
+./bin/repyy version
 make check
 make security
 ```

@@ -83,7 +83,7 @@ const guide = getGuide("trust");
           <tr>
             <td>Dependency registry check</td>
             <td>
-              Opt-in <code>repyy scan --registry-check</code> only
+              Opt-in <code>--registry-check</code> on <code>scan</code>, <code>guard</code> or <code>mcp</code>
             </td>
             <td>
               registry.npmjs.org, api.npmjs.org and pypi.org; names of npm and PyPI packages declared in the repository's manifests, user-agent and connection
@@ -91,8 +91,8 @@ const guide = getGuide("trust");
             </td>
             <td>None</td>
             <td>
-              Lookup failure marks coverage incomplete; host mode only; at most 200 packages, 4 concurrent requests, 15-second request timeout, 90-second total
-              budget, 64 MiB per response
+              Lookup failure marks coverage incomplete. Host scans allow up to 200 packages and 4 concurrent requests per repository, with 15 seconds per
+              request and 90 seconds overall per repository. Response limits are 64 MiB for metadata and 64 KiB for npm download counts.
             </td>
           </tr>
           <tr>
@@ -181,8 +181,12 @@ const guide = getGuide("trust");
       telemetry client or report-upload path is implemented in the normal scanner.
     </p>
     <p>
-      Intelligence snapshots and active/previous pointers are stored in the local cache. Invalid or older cached intelligence falls back to embedded data with a
-      warning. Updates require a valid signature and schema; rollback uses previously verified local snapshots. See the
+      The optional Unix <code>--cache-dir</code> can store paths and finding evidence before suppressions are applied. Use a private directory you own
+      outside all scan targets. Group and other users must have no access. Scans with <code>--registry-check</code> bypass this cache.
+    </p>
+    <p>
+      Intelligence snapshots and active/previous pointers use a separate cache. Repyy uses the embedded data without a warning when the cached snapshot
+      is older. Invalid cache data can trigger a warning in <code>repyy intel status</code>. Updates require a valid signature and schema. See the
       <a href="../intelligence/">intelligence guide</a>.
     </p>
   </section>
@@ -253,7 +257,7 @@ const guide = getGuide("trust");
           </tr>
           <tr>
             <td>No relevant findings detected</td>
-            <td>No enabled rule matched in completed coverage</td>
+            <td>No unsuppressed findings remain within the completed scan's scope</td>
             <td>
               <code>NO FINDINGS</code>
             </td>
@@ -274,8 +278,12 @@ const guide = getGuide("trust");
       </table>
     </div>
     <p>
-      Exit 0 means completed without a finding at the selected failure threshold. It can include lower-severity findings. Exit 1 means the threshold was
-      reached. Exit 2 means an operational failure or incomplete scan and takes priority over findings. Exit 3 means invalid invocation/input. Display filters
+      Check <code>coverage.complete</code> and <code>error</code> even if JSON says <code>DO NOT RUN</code>. A high-confidence critical finding can
+      retain that machine verdict while the human status is <code>SCAN INCOMPLETE</code> and the scan exits 2.
+    </p>
+    <p>
+      Scan exit 0 means completed without a finding at the selected failure threshold. It can include lower-severity findings. Exit 1 means the threshold was
+      reached. Exit 2 covers incomplete scans and runtime failures, including report write failures. It takes priority over findings. Exit 3 covers invalid input and Docker preflight errors. Display filters
       do not change the exit policy. See <a href="../cli/">CLI reference</a>.
     </p>
     <p>
