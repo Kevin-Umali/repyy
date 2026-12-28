@@ -2,8 +2,10 @@
 package manifest
 
 import (
+	"bytes"
 	"encoding/json"
 	"encoding/xml"
+	"iter"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -118,13 +120,80 @@ func attachLines(data []byte, dependencies []Dependency) {
 	if len(dependencies) == 0 {
 		return
 	}
-	needles := make(map[string]int, len(dependencies))
+	lines := make(declarationLines, len(dependencies))
 	for _, dependency := range dependencies {
 		for _, needle := range dependencyNeedles(dependency) {
-			if needle != "" {
-				needles[needle] = 0
+			lines.want(needle)
+		}
+	}
+	lines.index(data)
+	for i := range dependencies {
+		for _, needle := range dependencyNeedles(dependencies[i]) {
+			if line := lines.lookup(data, needle); line != 0 {
+				dependencies[i].Line = line
+				break
 			}
 		}
+	}
+}
+
+// DeclarationLookup returns a per-file lookup for the given declaration names.
+// A single finding (or repeated uses of the same name) needs no index.
+func DeclarationLookup(data []byte, names iter.Seq[string]) func(string) int {
+	var first string
+	var firstLine int
+	var lines declarationLines
+	return func(name string) int {
+		if name == "" {
+			return 0
+		}
+		if first == "" {
+			first, firstLine = name, DeclarationLine(data, name)
+		}
+		if name == first {
+			return firstLine
+		}
+		if lines == nil {
+			lines = make(declarationLines)
+			for token := range names {
+				lines.want(token)
+			}
+			lines.index(data)
+		}
+		return lines.lookup(data, name)
+	}
+}
+
+type declarationLines map[string]int
+
+func (lines declarationLines) want(token string) {
+	for i := 0; i < len(token); i++ {
+		if !manifestTokenByte(token[i]) {
+			return
+		}
+	}
+	if token != "" {
+		lines[token] = 0
+	}
+}
+
+func (lines declarationLines) lookup(data []byte, token string) int {
+	if token == "" {
+		return 0
+	}
+	line, indexed := lines[token]
+	if !indexed {
+		// Punctuated and non-ASCII values can span multiple identifiers.
+		// Search only the ones callers use, remembering misses as well.
+		line = DeclarationLine(data, token)
+		lines[token] = line
+	}
+	return line
+}
+
+func (lines declarationLines) index(data []byte) {
+	if len(lines) == 0 {
+		return
 	}
 	line := 1
 	for start := 0; start < len(data); {
@@ -141,33 +210,17 @@ func attachLines(data []byte, dependencies []Dependency) {
 		for end < len(data) && manifestTokenByte(data[end]) {
 			end++
 		}
-		if token := string(data[start:end]); needles[token] == 0 {
-			if _, wanted := needles[token]; wanted {
-				needles[token] = line
-			}
+		if found, wanted := lines[string(data[start:end])]; wanted && found == 0 {
+			lines[string(data[start:end])] = line
 		}
 		start = end
 	}
-	for i := range dependencies {
-		for _, needle := range dependencyNeedles(dependencies[i]) {
-			dependencies[i].Line = needles[needle]
-			if dependencies[i].Line == 0 && strings.IndexFunc(needle, func(r rune) bool { return r > 127 || !manifestTokenByte(byte(r)) }) >= 0 {
-				dependencies[i].Line = DeclarationLine(data, needle)
-			}
-			if dependencies[i].Line > 0 {
-				break
-			}
-		}
-	}
 }
 
-func dependencyNeedles(dependency Dependency) []string {
-	needles := []string{dependency.Name}
-	if dependency.Alias != "" {
-		needles = append([]string{dependency.Alias}, needles...)
-	}
+func dependencyNeedles(dependency Dependency) [3]string {
+	needles := [3]string{dependency.Alias, dependency.Name}
 	if separator := strings.LastIndex(dependency.Name, ":"); separator >= 0 {
-		needles = append(needles, dependency.Name[separator+1:])
+		needles[2] = dependency.Name[separator+1:]
 	}
 	return needles
 }
@@ -175,26 +228,21 @@ func dependencyNeedles(dependency Dependency) []string {
 // DeclarationLine returns the first line containing token as a complete
 // manifest identifier or quoted value, avoiding package-name substrings.
 func DeclarationLine(data []byte, token string) int {
-	if token == "" {
+	if token == "" || strings.Contains(token, "\n") {
 		return 0
 	}
-	for lineIndex, line := range strings.Split(string(data), "\n") {
-		for offset := 0; ; {
-			found := strings.Index(line[offset:], token)
-			if found < 0 {
-				break
-			}
-			found += offset
-			leftOK := found == 0 || !manifestTokenByte(line[found-1])
-			right := found + len(token)
-			rightOK := right == len(line) || !manifestTokenByte(line[right])
-			if leftOK && rightOK {
-				return lineIndex + 1
-			}
-			offset = found + 1
+	for offset := 0; ; {
+		found := bytes.Index(data[offset:], []byte(token))
+		if found < 0 {
+			return 0
 		}
+		found += offset
+		right := found + len(token)
+		if (found == 0 || !manifestTokenByte(data[found-1])) && (right == len(data) || !manifestTokenByte(data[right])) {
+			return bytes.Count(data[:found], []byte{'\n'}) + 1
+		}
+		offset = found + 1
 	}
-	return 0
 }
 
 func manifestTokenByte(value byte) bool {
@@ -248,8 +296,9 @@ func NPMAlias(spec string) (name, version string, ok bool) {
 func parseGoMod(data []byte) []Dependency {
 	var out []Dependency
 	inBlock := false
-	for _, raw := range strings.Split(string(data), "\n") {
-		line := strings.TrimSpace(strings.SplitN(raw, "//", 2)[0])
+	for raw := range strings.SplitSeq(string(data), "\n") {
+		line, _, _ := strings.Cut(raw, "//")
+		line = strings.TrimSpace(line)
 		if line == "require (" {
 			inBlock = true
 			continue

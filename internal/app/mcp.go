@@ -13,6 +13,7 @@ import (
 	"sync"
 
 	"github.com/Kevin-Umali/repyy/internal/model"
+	"github.com/Kevin-Umali/repyy/internal/redact"
 )
 
 // MCP protocol revisions this server speaks. It answers with the client's
@@ -160,23 +161,36 @@ type inflightCalls struct {
 	cancels map[string]context.CancelFunc
 }
 
+// Match equivalent JSON string escapes without conflating "1" with 1.
+func rpcIDKey(id json.RawMessage) string {
+	if len(id) > 0 && id[0] == '"' {
+		var value string
+		if json.Unmarshal(id, &value) == nil {
+			return "s:" + value
+		}
+	}
+	return string(id)
+}
+
 func (c *inflightCalls) start(ctx context.Context, id json.RawMessage) (context.Context, func()) {
 	ctx, cancel := context.WithCancel(ctx)
+	key := rpcIDKey(id)
 	c.mu.Lock()
-	c.cancels[string(id)] = cancel
+	c.cancels[key] = cancel
 	c.mu.Unlock()
 	return ctx, func() {
 		c.mu.Lock()
-		delete(c.cancels, string(id))
+		delete(c.cancels, key)
 		c.mu.Unlock()
 		cancel()
 	}
 }
 
 func (c *inflightCalls) cancel(id json.RawMessage) {
+	key := rpcIDKey(id)
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if cancel, ok := c.cancels[string(id)]; ok {
+	if cancel, ok := c.cancels[key]; ok {
 		cancel()
 	}
 }
@@ -232,6 +246,16 @@ func (s mcpServer) dispatch(ctx context.Context, message []byte, out *rpcWriter,
 		out.write(rpcFailure(json.RawMessage("null"), rpcParseError, "parse error"))
 		return
 	}
+	// The envelope must be valid before a missing ID denotes a notification.
+	// A valid JSON ID for a request is a string or a number.
+	if len(req.ID) != 0 && req.ID[0] != '"' && req.ID[0] != '-' && (req.ID[0] < '0' || req.ID[0] > '9') {
+		out.write(rpcFailure(nil, rpcInvalidRequest, "invalid request id"))
+		return
+	}
+	if req.JSONRPC != "2.0" || req.Method == "" {
+		out.write(rpcFailure(req.ID, rpcInvalidRequest, "invalid request"))
+		return
+	}
 	if len(req.ID) == 0 {
 		if req.Method == "notifications/cancelled" {
 			var params struct {
@@ -241,10 +265,6 @@ func (s mcpServer) dispatch(ctx context.Context, message []byte, out *rpcWriter,
 				calls.cancel(params.RequestID)
 			}
 		}
-		return
-	}
-	if req.JSONRPC != "2.0" || req.Method == "" {
-		out.write(rpcFailure(req.ID, rpcInvalidRequest, "invalid request"))
 		return
 	}
 	if req.Method != "tools/call" {
@@ -317,7 +337,7 @@ func (s mcpServer) scanRepository(ctx context.Context, raw json.RawMessage) mcpT
 	if err := decodeToolArguments(raw, &input); err != nil {
 		return toolError(err.Error())
 	}
-	target := strings.TrimSpace(input.Target)
+	target := input.Target
 	if err := validateToolTarget(target); err != nil {
 		return toolError(err.Error())
 	}
@@ -345,7 +365,7 @@ func (s mcpServer) scanRepository(ctx context.Context, raw json.RawMessage) mcpT
 		scanSummary:         summarizeResult(report.Results[0], threshold, limit),
 		RulesVersion:        report.RulesVersion,
 		IntelligenceVersion: report.Intelligence.Version,
-		Notice:              notice,
+		Notice:              redact.Text(notice),
 		Limitation:          model.Limitation,
 	}
 	return toolJSON(result, result.Error != "")
@@ -370,7 +390,7 @@ func explainRuleTool(raw json.RawMessage) mcpToolResult {
 
 func validateToolTarget(target string) error {
 	switch {
-	case target == "":
+	case strings.TrimSpace(target) == "":
 		return errors.New("target is required")
 	case len(target) > mcpMaxTargetLength:
 		return errors.New("target is too long")
@@ -403,7 +423,7 @@ func toolJSON(value any, isError bool) mcpToolResult {
 }
 
 func toolError(message string) mcpToolResult {
-	return mcpToolResult{Content: []mcpContent{{Type: "text", Text: message}}, IsError: true}
+	return mcpToolResult{Content: []mcpContent{{Type: "text", Text: redact.Text(message)}}, IsError: true}
 }
 
 func rpcSuccess(id json.RawMessage, result any) *rpcResponse {
@@ -411,5 +431,5 @@ func rpcSuccess(id json.RawMessage, result any) *rpcResponse {
 }
 
 func rpcFailure(id json.RawMessage, code int, message string) *rpcResponse {
-	return &rpcResponse{JSONRPC: "2.0", ID: id, Error: &rpcError{Code: code, Message: message}}
+	return &rpcResponse{JSONRPC: "2.0", ID: id, Error: &rpcError{Code: code, Message: redact.Text(message)}}
 }

@@ -127,6 +127,7 @@ if (palette) {
     const query = input.value.trim().toLowerCase();
     const current = ++revision;
     if (!query) return showGuides();
+    if (!index) message("Searching…");
     try {
       const entries = index ?? (await loadIndex());
       if (current !== revision) return;
@@ -160,7 +161,7 @@ if (palette) {
     if (palette.open) return;
     menu?.close();
     input.value = "";
-    showGuides();
+    render();
     palette.showModal();
     input.focus();
     loadIndex().catch(() => {});

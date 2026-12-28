@@ -258,8 +258,14 @@ func (m *session) dialog() (string, string, []key.Binding) {
 
 func (m *session) screen() (string, string, []key.Binding) {
 	switch m.phase {
-	case home, workspace, workspaceGuide, enteringTarget:
-		return m.formScreen()
+	case home:
+		return "Home", m.homeView(), m.homeKeys()
+	case workspace:
+		return "Workspace", "\n" + m.form.View(), []key.Binding{hint("↑↓", "choose"), hint("enter", "continue"), hint("esc", "home"), quitKey}
+	case workspaceGuide:
+		return string(m.audience), m.workflowGuide.View(), []key.Binding{hint("↑↓", "scroll"), hint("esc", "workspace"), quitKey}
+	case enteringTarget:
+		return "Scan a repository", "\n" + m.form.View(), []key.Binding{hint("enter", "scan"), hint("esc", "cancel")}
 	case choosingFormat, enteringDestination, exporting:
 		return m.review.screen()
 	case picking:
@@ -328,7 +334,7 @@ func (m *session) loadingScreen() (string, string, []key.Binding) {
 			body += strong.Render(fmt.Sprintf("%d%%", 100*complete/m.opts.Targets)) +
 				muted.Render(fmt.Sprintf("  ·  %d of %d repositories finished", complete, m.opts.Targets)) + "\n"
 		}
-		body += strong.Render(fmt.Sprintf("%d files scanned", files)) + muted.Render("  ·  "+formatScanBytes(bytes))
+		body += strong.Render(fmt.Sprintf("%d files scanned", files)) + muted.Render("  ·  "+output.FormatBytes(bytes))
 		if m.opts.Timeout > 0 {
 			body += "\n" + muted.Render("Per-repository timeout "+m.opts.Timeout.String())
 		}
@@ -340,20 +346,6 @@ func (m *session) loadingScreen() (string, string, []key.Binding) {
 		return section, body, nil
 	}
 	return section, body, []key.Binding{hint("q", "cancel")}
-}
-
-func formatScanBytes(bytes int64) string {
-	value := float64(bytes)
-	for _, unit := range []string{"B", "KiB", "MiB", "GiB", "TiB"} {
-		if value < 1024 || unit == "TiB" {
-			if unit == "B" {
-				return fmt.Sprintf("%d B", bytes)
-			}
-			return fmt.Sprintf("%.1f %s", value, unit)
-		}
-		value /= 1024
-	}
-	return ""
 }
 
 func tailWithin(value string, width int) string {

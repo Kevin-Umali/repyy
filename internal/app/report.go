@@ -1,6 +1,7 @@
 package app
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
@@ -8,13 +9,14 @@ import (
 	"fmt"
 	"github.com/Kevin-Umali/repyy/internal/model"
 	"github.com/Kevin-Umali/repyy/internal/output"
+	"github.com/Kevin-Umali/repyy/internal/redact"
 	"github.com/Kevin-Umali/repyy/internal/scan"
 	"github.com/Kevin-Umali/repyy/internal/tui"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
 )
 
 func exportReport(report model.Report, format, path string) error {
@@ -31,6 +33,8 @@ func exportReport(report model.Report, format, path string) error {
 
 const maxReportInputBytes = 64 << 20
 
+var errReportTooLarge = fmt.Errorf("report input exceeds %d MiB", maxReportInputBytes>>20)
+
 type reportArgs struct {
 	input, format, output, detail, color, minSeverity, minConfidence, groupBy string
 }
@@ -40,34 +44,21 @@ func runReport(args []string, stdout io.Writer) (int, error) {
 	fs := flag.NewFlagSet("report", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	fs.StringVar(&opts.format, "format", opts.format, "")
-	fs.StringVar(&opts.output, "output", "", "")
+	pathFlag(fs, "output", &opts.output)
 	fs.StringVar(&opts.detail, "detail", opts.detail, "")
 	fs.StringVar(&opts.color, "color", opts.color, "")
 	fs.StringVar(&opts.minSeverity, "min-severity", opts.minSeverity, "")
 	fs.StringVar(&opts.minConfidence, "min-confidence", opts.minConfidence, "")
 	fs.StringVar(&opts.groupBy, "group-by", opts.groupBy, "")
-	var flagArgs []string
-	for i := 0; i < len(args); i++ {
-		argument := args[i]
-		if argument == "-" || !strings.HasPrefix(argument, "-") {
-			if opts.input != "" {
-				return 3, errors.New("repyy report accepts exactly one input")
-			}
-			opts.input = argument
-			continue
-		}
-		flagArgs = append(flagArgs, argument)
-		if strings.Contains(argument, "=") {
-			continue
-		}
-		if i+1 >= len(args) {
-			return 3, fmt.Errorf("missing value for %s", argument)
-		}
-		i++
-		flagArgs = append(flagArgs, args[i])
-	}
-	if err := fs.Parse(flagArgs); err != nil {
+	inputs, err := parseOptions(fs, args)
+	if err != nil {
 		return 3, err
+	}
+	if len(inputs) > 1 || len(inputs) == 1 && inputs[0] == "" {
+		return 3, errors.New("repyy report accepts exactly one input")
+	}
+	if len(inputs) == 1 {
+		opts.input = inputs[0]
 	}
 	if !flagWasSet(fs, "format") && !flagWasSet(fs, "output") && opts.input != "-" && defaultInteractive(stdout) {
 		opts.format = "tui"
@@ -88,7 +79,7 @@ func runReport(args []string, stdout io.Writer) (int, error) {
 		return 3, errors.New("--group-by must be severity, file, or rule")
 	}
 
-	presentation, err := presentationOptions(opts.detail, opts.minSeverity, opts.minConfidence, opts.groupBy, opts.color, stdout)
+	presentation, err := presentationOptions(opts.detail, opts.minSeverity, opts.minConfidence, opts.groupBy, opts.color, opts.output, stdout)
 	if err != nil {
 		return 3, err
 	}
@@ -125,7 +116,7 @@ func runReport(args []string, stdout io.Writer) (int, error) {
 	}
 
 	if err := writeReportOutput(stdout, opts.output, opts.format, report, presentation); err != nil {
-		return 3, err
+		return 2, err
 	}
 	return exitCodeForResults(report.Results, model.SeverityHigh), nil
 }
@@ -147,37 +138,37 @@ func loadReport(path string) (model.Report, error) {
 
 func readReport(path string, regularOnly bool) (model.Report, error) {
 	var reader io.Reader
-	var inputFile *os.File
-	if path == "-" {
+	if path == "-" && !regularOnly {
 		reader = os.Stdin
 	} else {
 		file, err := os.Open(path)
 		if err != nil {
 			return model.Report{}, err
 		}
-		inputFile = file
-		defer inputFile.Close()
-		if regularOnly {
-			info, err := inputFile.Stat()
-			if err != nil {
-				return model.Report{}, err
-			}
-			if !info.Mode().IsRegular() {
-				return model.Report{}, errors.New("TUI report input must be a regular JSON file")
-			}
+		defer file.Close()
+		info, err := file.Stat()
+		if err != nil {
+			return model.Report{}, err
 		}
-		reader = inputFile
+		if regularOnly && !info.Mode().IsRegular() {
+			return model.Report{}, errors.New("TUI report input must be a regular JSON file")
+		}
+		if info.Mode().IsRegular() && info.Size() > maxReportInputBytes {
+			return model.Report{}, errReportTooLarge
+		}
+		reader = file
 	}
+	// Bound streams and files that grow after Stat as well.
 	data, err := io.ReadAll(io.LimitReader(reader, maxReportInputBytes+1))
 	if err != nil {
 		return model.Report{}, err
 	}
 	if len(data) > maxReportInputBytes {
-		return model.Report{}, fmt.Errorf("report input exceeds %d MiB", maxReportInputBytes>>20)
+		return model.Report{}, errReportTooLarge
 	}
 	var report model.Report
 	if err := json.Unmarshal(data, &report); err != nil {
-		return model.Report{}, fmt.Errorf("invalid report JSON: %w", err)
+		return model.Report{}, fmt.Errorf("invalid report JSON: %w", redact.JSONError(err))
 	}
 	if err := normalizeAndValidateReport(&report); err != nil {
 		return model.Report{}, err
@@ -188,33 +179,42 @@ func readReport(path string, regularOnly bool) (model.Report, error) {
 
 func normalizeAndValidateReport(report *model.Report) error {
 	if report.SchemaVersion != "1" {
-		return fmt.Errorf("unsupported report schema %q", report.SchemaVersion)
+		return fmt.Errorf("unsupported report schema %q", output.SanitizeSourceText(report.SchemaVersion))
+	}
+	if len(report.Results) == 0 {
+		return errors.New("report has no repository results")
 	}
 	for resultIndex := range report.Results {
 		result := &report.Results[resultIndex]
+		if result.Coverage.FilesScanned < 0 || result.Coverage.BytesScanned < 0 || result.Duration < 0 {
+			return fmt.Errorf("result %d has negative scan measurements", resultIndex)
+		}
 		switch result.ScanMode {
 		case "", model.ScanModeHost, model.ScanModeDocker:
 		default:
-			return fmt.Errorf("result %d has invalid scan mode %q", resultIndex, result.ScanMode)
+			return fmt.Errorf("result %d has invalid scan mode %q", resultIndex, output.SanitizeSourceText(string(result.ScanMode)))
 		}
 		locationsStored := 0
 		locationsTruncated := false
 		switch result.Verdict {
 		case model.VerdictNoFindings, model.VerdictReview, model.VerdictDoNotRun, model.VerdictIncomplete:
 		default:
-			return fmt.Errorf("result %d has invalid verdict %q", resultIndex, result.Verdict)
+			return fmt.Errorf("result %d has invalid verdict %q", resultIndex, output.SanitizeSourceText(result.Verdict))
 		}
 		for findingIndex := range result.Findings {
 			finding := &result.Findings[findingIndex]
 			if finding.RuleID == "" || finding.Path == "" {
 				return fmt.Errorf("result %d finding %d is missing rule_id or path", resultIndex, findingIndex)
 			}
-			if _, err := parseSeverity(string(finding.Severity)); err != nil {
+			severity, err := parseSeverity(string(finding.Severity))
+			if err != nil {
 				return fmt.Errorf("result %d finding %d has invalid severity", resultIndex, findingIndex)
 			}
-			if _, err := parseConfidence(string(finding.Confidence)); err != nil {
+			confidence, err := parseConfidence(string(finding.Confidence))
+			if err != nil {
 				return fmt.Errorf("result %d finding %d has invalid confidence", resultIndex, findingIndex)
 			}
+			finding.Severity, finding.Confidence = severity, confidence
 			if finding.Disposition != "" {
 				switch finding.Disposition {
 				case model.DispositionBlock, model.DispositionReview, model.DispositionHarden, model.DispositionInformational:
@@ -222,7 +222,10 @@ func normalizeAndValidateReport(report *model.Report) error {
 					return fmt.Errorf("result %d finding %d has invalid disposition", resultIndex, findingIndex)
 				}
 			}
-			if finding.Occurrences < 0 || finding.LocationsOmitted < 0 {
+			if finding.Line < 0 {
+				return fmt.Errorf("result %d finding %d has an invalid line number", resultIndex, findingIndex)
+			}
+			if finding.Occurrences < 0 || finding.LocationsOmitted < 0 || finding.LocationsOmitted > math.MaxInt-len(finding.Locations) {
 				return fmt.Errorf("result %d finding %d has invalid occurrence counts", resultIndex, findingIndex)
 			}
 			for _, location := range finding.Locations {
@@ -252,7 +255,9 @@ func normalizeAndValidateReport(report *model.Report) error {
 			return fmt.Errorf("result %d claims complete coverage despite a scan error", resultIndex)
 		}
 		expectedVerdict := verdict(result.Coverage, result.Findings)
-		if result.Error != "" {
+		// Cleanup can fail after a critical finding. Such reports retain the
+		// finding but explicitly mark the checkout as incomplete.
+		if result.Error != "" || !result.Coverage.Complete && result.Verdict == model.VerdictIncomplete {
 			expectedVerdict = model.VerdictIncomplete
 		}
 		if result.Verdict != expectedVerdict {
@@ -267,8 +272,15 @@ func writeReportOutput(stdout io.Writer, path, format string, report model.Repor
 }
 
 func writeReportFile(stdout io.Writer, path, format string, report model.Report, presentation output.Options, noClobber bool) error {
+	render := func(dst io.Writer) error {
+		out := bufio.NewWriter(dst)
+		if err := output.WriteWithOptions(out, format, report, presentation); err != nil {
+			return err
+		}
+		return out.Flush()
+	}
 	if path == "" {
-		return output.WriteWithOptions(stdout, format, report, presentation)
+		return render(stdout)
 	}
 	file, err := os.CreateTemp(filepath.Dir(path), ".repyy-report-*")
 	if err != nil {
@@ -283,7 +295,7 @@ func writeReportFile(stdout io.Writer, path, format string, report model.Report,
 		file.Close()
 		return err
 	}
-	if err := output.WriteWithOptions(file, format, report, presentation); err != nil {
+	if err := render(file); err != nil {
 		file.Close()
 		return err
 	}

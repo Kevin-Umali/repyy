@@ -1,9 +1,10 @@
 package app
 
 import (
-	"sort"
+	"slices"
 
 	"github.com/Kevin-Umali/repyy/internal/model"
+	"github.com/Kevin-Umali/repyy/internal/redact"
 )
 
 // scanSummary is the compact, agent-facing view of one repository result shared
@@ -49,24 +50,21 @@ func (s scanSummary) incomplete() bool {
 
 func summarizeResult(result model.RepoResult, failOn model.Severity, limit int) scanSummary {
 	summary := scanSummary{
-		Target:           result.Target,
+		Target:           redact.Text(result.Target),
 		Verdict:          result.Verdict,
 		CoverageComplete: result.Coverage.Complete,
 		FilesScanned:     result.Coverage.FilesScanned,
 		SkippedPaths:     len(result.Coverage.Skipped),
-		Warnings:         result.Coverage.Warnings,
-		Error:            result.Error,
+		Error:            redact.Text(result.Error),
 		FailOn:           failOn,
-		TopFindings:      []findingSummary{},
 	}
-	findings := append([]model.Finding(nil), result.Findings...)
-	sort.SliceStable(findings, func(i, j int) bool {
-		if findings[i].Severity.Rank() != findings[j].Severity.Rank() {
-			return findings[i].Severity.Rank() > findings[j].Severity.Rank()
-		}
-		return findings[i].Confidence.Rank() > findings[j].Confidence.Rank()
-	})
-	for _, f := range findings {
+	for _, warning := range result.Coverage.Warnings {
+		summary.Warnings = append(summary.Warnings, redact.Text(warning))
+	}
+	top := make([]findingSummary, 0, min(max(limit, 0), len(result.Findings)))
+	threshold := failOn.Rank()
+	for i := range result.Findings {
+		f := &result.Findings[i]
 		switch f.Severity {
 		case model.SeverityCritical:
 			summary.Counts.Critical++
@@ -78,14 +76,42 @@ func summarizeResult(result model.RepoResult, failOn model.Severity, limit int) 
 			summary.Counts.Low++
 		}
 		summary.Counts.Total++
-		if f.Severity.Rank() >= failOn.Rank() {
+		rank := f.Severity.Rank()
+		if rank >= threshold {
 			summary.AtOrAboveFailOn++
 			summary.ExceedsFailOn = true
 		}
-		if len(summary.TopFindings) < limit {
-			summary.TopFindings = append(summary.TopFindings, findingSummary{RuleID: f.RuleID, Severity: f.Severity, Confidence: f.Confidence, Context: f.Context, Path: f.Path, Line: f.Line, Message: f.Message})
+
+		// Guard and MCP request a short prefix. Insert after ties to keep scan order.
+		pos := len(top)
+		for pos > 0 {
+			prev := &top[pos-1]
+			prevRank := prev.Severity.Rank()
+			if prevRank > rank || prevRank == rank && prev.Confidence.Rank() >= f.Confidence.Rank() {
+				break
+			}
+			pos--
 		}
+		if pos >= limit {
+			continue
+		}
+		if len(top) == limit {
+			top = top[:limit-1]
+		}
+		top = slices.Insert(top, pos, findingSummary{
+			RuleID: f.RuleID, Severity: f.Severity, Confidence: f.Confidence,
+			Context: f.Context, Path: f.Path, Line: f.Line, Message: f.Message,
+		})
 	}
-	summary.FindingsOmitted = len(findings) - len(summary.TopFindings)
+	// Sanitize only the selected findings, leaving the source report untouched.
+	for i := range top {
+		f := &top[i]
+		f.RuleID = redact.Text(f.RuleID)
+		f.Context = redact.Text(f.Context)
+		f.Path = redact.Text(f.Path)
+		f.Message = redact.Text(f.Message)
+	}
+	summary.TopFindings = top
+	summary.FindingsOmitted = len(result.Findings) - len(top)
 	return summary
 }

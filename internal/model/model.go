@@ -113,6 +113,15 @@ type Finding struct {
 	ContributingRuleIDs []string    `json:"contributing_rule_ids,omitempty" yaml:"contributing_rule_ids,omitempty"`
 }
 
+// ReviewLocations falls back to the primary match when report limits omitted
+// all detailed locations or a legacy report did not record them.
+func (f Finding) ReviewLocations() []Location {
+	if len(f.Locations) > 0 {
+		return f.Locations
+	}
+	return []Location{{Path: f.Path, StartLine: f.Line, Evidence: f.Evidence}}
+}
+
 // Coverage records what a scan inspected and where its visibility was incomplete.
 type Coverage struct {
 	Complete     bool     `json:"complete"`

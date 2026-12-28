@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -46,6 +47,10 @@ func NewDatabase(packages []Package, hashes []FileHash) *Database {
 	return d
 }
 
+// Tags, partial versions and local or aliased dependencies do not establish
+// which npm release was installed, even if they occur in a lockfile.
+var npmRelease = regexp.MustCompile(`^=?v?(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$`)
+
 // MatchPackage returns indicators for an ecosystem package declaration.
 func (d *Database) MatchPackage(ecosystem, name, version string) []PackageMatch {
 	if d == nil {
@@ -53,10 +58,17 @@ func (d *Database) MatchPackage(ecosystem, name, version string) []PackageMatch 
 	}
 	entries := d.packages[strings.ToLower(ecosystem+"\x00"+name)]
 	out := make([]PackageMatch, 0, len(entries))
+	if len(entries) == 0 {
+		return out
+	}
+	pinned := exactVersion(version)
+	if strings.EqualFold(ecosystem, "npm") && !npmRelease.MatchString(strings.TrimSpace(version)) {
+		pinned = ""
+	}
 	for _, p := range entries {
-		matched := affected(version, p.Affected)
+		matched := affected(pinned, p.Affected)
 		rangePotential := rangeCanInclude(version, p.Affected)
-		exactOutsideAffected := !matched && exactVersion(version) != "" && allExactAffected(p.Affected)
+		exactOutsideAffected := !matched && pinned != "" && allExactAffected(p.Affected)
 		p.Affected = slices.Clone(p.Affected)
 		p.Aliases = slices.Clone(p.Aliases)
 		p.References = slices.Clone(p.References)
@@ -143,7 +155,8 @@ func exactVersion(v string) string {
 		return ""
 	}
 	v = strings.TrimLeft(v, "=v ")
-	if v == "" || strings.ContainsAny(v, "xX*") {
+	// The x in a prerelease such as 1.2.3-next is not a wildcard.
+	if strings.ContainsAny(v, "xX") && !npmRelease.MatchString(v) {
 		return ""
 	}
 	return v

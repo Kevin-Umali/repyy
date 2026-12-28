@@ -1,0 +1,27 @@
+---
+interface Props {
+  command: string;
+  label?: string;
+}
+
+const { command, label } = Astro.props;
+---
+
+{label ? (
+  <div class="docs-command">
+    <div>
+      <span>{label}</span>
+      <button type="button" data-copy={command}>
+        Copy
+      </button>
+    </div>
+    <code>{command}</code>
+  </div>
+) : (
+  <>
+    <code>{command}</code>
+    <button type="button" data-copy={command}>
+      Copy command
+    </button>
+  </>
+)}

@@ -5,7 +5,9 @@ reduce false positives are as valuable as new detections.
 
 ## Before you start
 
-- Use a supported Go version from `go.mod`.
+- Install Git, GNU Make and the Go toolchain listed in [go.mod](go.mod). Put its `go` and `gofmt` on `PATH`.
+- Use a platform that supports Go's race detector for `make check` and `make test`.
+  Outside macOS, these checks require cgo and a C compiler.
 - Read the [README](README.md) and the [coverage guide](https://repyy.dev/coverage/).
 - Update the Astro guides in [`site/src/pages/`](site/src/pages/) when user-visible behavior changes.
 - Search existing issues before proposing a large change.
@@ -20,10 +22,17 @@ archives. Use the smallest inert synthetic fixture that proves the behavior.
 ```sh
 git clone https://github.com/Kevin-Umali/repyy.git
 cd repyy
+make build
+./bin/repyy version
 make check
 make security
-make build
 ```
+
+The first build downloads missing Go modules. `make security` also needs network access
+to fetch the pinned `govulncheck` tool and check the Go vulnerability database.
+
+Install the [site dependencies](site/README.md#local-development) before running `hk check --all`
+or working on the site. The site hooks use the project's Prettier and Astro executables.
 
 Install the Git hooks once per clone with [hk](https://hk.jdx.dev) (`brew install hk` or
 `mise use -g hk`), then run `hk install`. pre-commit formats and lints the staged files;
@@ -81,8 +90,8 @@ directories remain in scope for scans. CI uses `benchmark-results` for both chec
 
 The terminal shows a summary and any failures. Inspect `results.json` in the benchmark directory for each case's
 findings and coverage. The check requires complete coverage even when the expected rule fires.
-At baseline `51ec5a2`, `obfuscator-io` detects the expected behavior and reports a skipped dynamic
-string-table rotation. This case fails the coverage check.
+At baseline `51ec5a2`, `obfuscator-io` detected the expected behavior but failed the coverage check
+because it skipped a dynamic string-table rotation. The current scanner resolves this fixture.
 
 When changing a rule, review the individual additions and removals before
 updating `scripts/hard_benchmark/expected.json`. Each entry records the rule, severity, relative
@@ -101,12 +110,13 @@ The Benchmark workflow runs both checks on pull requests that touch detection co
 
 ### Update the web rule catalog
 
-The Go catalog defines the built-in rules. After changing it, regenerate the Astro data and check the rendered site.
+After changing the built-in Go rules, regenerate the Astro catalog and check the rendered site.
+This step uses the [site's local tools](site/README.md#local-development).
 
 ```sh
 go run ./cmd/repyy rules catalog --format json > site/src/data/rule-catalog.json
 cd site
-npm exec -- prettier --write src/data/rule-catalog.json
+./node_modules/.bin/prettier --write src/data/rule-catalog.json
 npm run build
 python3 check_docs.py
 ```
@@ -186,9 +196,10 @@ commands need Go, Node.js/npm, and [uv](https://docs.astral.sh/uv/); formatter v
 in the Makefile. The site package pins its own Prettier version. The project uses a 160-character
 print width and default Markdown wrapping (preserve). Go uses gofmt, web/docs/configuration files use Prettier, Python uses Ruff, and
 shell scripts use shfmt. Generated HTML reports are deliberately excluded: their inline CSS and
-JavaScript are protected by hashes in the report's Content Security Policy. Regenerate sample
-reports with the [benchmark runner](demo/README.md), then run `python3 site/check_docs.py` to check
-their integrity. Inert parser fixtures also retain their exact source bytes.
+JavaScript are protected by hashes in the report's Content Security Policy. Use the
+[benchmark runner](demo/README.md) for fresh reports in a separate output directory. The public demo
+is an archived run. To verify the published sample locally, run `make site-build` and then
+`python3 site/check_docs.py` against the built site. Inert parser fixtures also retain their exact source bytes.
 
 ### Release automation
 
@@ -226,7 +237,8 @@ See [Release recovery](#release-recovery) for manual retries.
 Branch protection requires `CI passed` alongside the individual checks.
 Merging the release PR authorizes publication.
 
-Offline validation (the pinned action's lockfile uses `release-please@17.3.0`):
+The release proof uses an in-memory GitHub transport. The setup commands can still
+download Go modules and the pinned action's `release-please@17.3.0` dependency.
 
 ```sh
 python3 -m unittest discover -s scripts -p 'test_*.py'

@@ -97,6 +97,44 @@ await send("Network.setCacheDisabled", { cacheDisabled: !warm });
 await send("Page.addScriptToEvaluateOnNewDocument", {
   source: `window.__lcp=0;new PerformanceObserver(l=>{for(const e of l.getEntries())window.__lcp=e.startTime}).observe({type:'largest-contentful-paint',buffered:true});`,
 });
+// Evaluated in each page. A comparison may include a build with the older inline search.
+function watchSearch(docs) {
+  const palette = docs && document.querySelector("[data-palette]");
+  if (palette) document.querySelector("[data-palette-open]").click();
+  const input = document.querySelector(palette ? "[data-palette-input]" : docs ? "#docs-search" : "#rule-filter");
+  if (!input) return { error: "Missing search input" };
+  input.focus();
+  return new Promise((resolve) => {
+    let start;
+    const timeout = setTimeout(() => {
+      observer.disconnect();
+      resolve({ timeout: true });
+    }, 5000);
+    const observer = new MutationObserver(() => {
+      if (start === undefined) return;
+      const status = document.querySelector(
+        palette ? "[data-palette-status]" : docs ? "#docs-search-results .docs-search-count, #docs-search-results .docs-search-empty" : "#rule-status",
+      );
+      const links = [...document.querySelectorAll(palette ? "[data-palette-list] a" : "#docs-search-results a")].map((a) => a.getAttribute("href"));
+      if (!status || (docs && !links.length)) return;
+      observer.disconnect();
+      clearTimeout(timeout);
+      requestAnimationFrame(() =>
+        requestAnimationFrame(() =>
+          resolve({
+            ms: performance.now() - start,
+            text: status.textContent,
+            links,
+            visible: [...document.querySelectorAll(".rule-entry:not([hidden])")].map((entry) => entry.id),
+          }),
+        ),
+      );
+    });
+    observer.observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ["hidden"] });
+    input.addEventListener("input", () => (start = performance.now()), { capture: true, once: true });
+  });
+}
+
 let results = [];
 let routes = ["/", "/docs/", "/rules/"];
 let samples = Number(process.env.SAMPLES || 20);
@@ -132,12 +170,15 @@ for (let mobile of [false, true]) {
         ).result.value;
         let interaction = null;
         if (route != "/") {
-          let selector = route === "/docs/" ? "#docs-search" : "#rule-filter";
-          let expr = `window.__journey = new Promise(resolve=>{let input=document.querySelector('${selector}');input.focus();let start;let observer=new MutationObserver(()=>{let done=${route === "/docs/" ? "document.querySelector('#docs-search-results .docs-search-count, #docs-search-results .docs-search-empty')" : "document.querySelector('#rule-status')"};if(!done||!start)return;observer.disconnect();requestAnimationFrame(()=>requestAnimationFrame(()=>resolve({ms:performance.now()-start,text:done.textContent,links:[...document.querySelectorAll('#docs-search-results a')].map(a=>a.getAttribute('href')), visible:[...document.querySelectorAll('.rule-entry:not([hidden])')].map(e=>e.id)})))});observer.observe(document.body,{subtree:true,childList:true,characterData:true,attributes:true,attributeFilter:['hidden']});document.addEventListener('input',()=>{start=performance.now()},{capture:true,once:true});setTimeout(()=>resolve({timeout:true}),5000)})`;
+          const expr = `window.__journey = (${watchSearch})(${route === "/docs/"})`;
           await send("Runtime.evaluate", { expression: expr, returnByValue: true });
           await send("Input.dispatchKeyEvent", { type: "keyDown", key: "d", code: "KeyD", text: "d" });
           await send("Input.dispatchKeyEvent", { type: "keyUp", key: "d", code: "KeyD" });
           interaction = (await send("Runtime.evaluate", { expression: "window.__journey", awaitPromise: true, returnByValue: true })).result.value;
+          if (!Number.isFinite(interaction?.ms)) {
+            console.error("Search measurement failed", { route, mobile, variant, interaction });
+            process.exitCode = 1;
+          }
         }
         results.push({ mobile, n, variant, route, lcp: data.lcp, interaction });
         if (trace && n === 0) {

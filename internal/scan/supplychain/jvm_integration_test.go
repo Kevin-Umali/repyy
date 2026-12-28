@@ -43,12 +43,16 @@ func TestScanJVMWrapperAcceptsOfficialPinnedGradleAndMavenDistributions(t *testi
 	t.Parallel()
 	checksum := strings.Repeat("a", 64)
 	for path, body := range map[string]string{
-		"gradle/wrapper/gradle-wrapper.properties": "distributionUrl=https\\://services.gradle.org/distributions/gradle-9.1-bin.zip\ndistributionSha256Sum=" + checksum + "\n",
-		".mvn/wrapper/maven-wrapper.properties":    "distributionUrl=https://repo.maven.apache.org/maven2/org/apache/maven/apache-maven/3.9.11/apache-maven-3.9.11-bin.zip\ndistributionSha256Sum=" + checksum + "\n",
+		"lib/gradle/wrapper/gradle-wrapper.properties": "distributionUrl https\\://services.gradle.org/distributions/gradle-9.1-bin.zip\ndistributionSha256Sum\t" + checksum + "\n",
+		"app/gradle/wrapper/gradle-wrapper.properties": "# comment\\\ndistributionUrl=https\\://services.gradle.org/\\\n  distributions/\\\n\tgradle.zip\ndistributionSha256Sum=" + checksum[:32] + "\\\n  " + checksum[32:] + "\n",
+		"gradle/wrapper/gradle-wrapper.properties":     "distributionUrl=https\\://services.gradle.org/distributions/gradle-9.1-bin.zip\ndistributionSha256Sum=" + checksum + "\n",
+		".mvn/wrapper/maven-wrapper.properties":        "distributionUrl=https://repo.maven.apache.org/maven2/org/apache/maven/apache-maven/3.9.11/apache-maven-3.9.11-bin.zip\ndistributionSha256Sum=" + checksum + "\n",
 	} {
-		findings := scanInertPackageFixture(t, path, body)
-		if len(findings) != 0 {
-			t.Fatalf("benign wrapper %s produced findings: %+v", path, findings)
+		for _, eol := range []string{"\n", "\r\n", "\r"} {
+			findings := scanInertPackageFixture(t, path, strings.ReplaceAll(body, "\n", eol))
+			if len(findings) != 0 {
+				t.Fatalf("benign wrapper %s with %q endings produced findings: %+v", path, eol, findings)
+			}
 		}
 	}
 }

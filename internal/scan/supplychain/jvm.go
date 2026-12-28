@@ -87,33 +87,49 @@ type jvmWrapperProperties struct {
 
 func parseJVMWrapperProperties(data []byte) jvmWrapperProperties {
 	result := jvmWrapperProperties{values: map[string]string{}, lines: map[string]int{}}
-	lines := strings.Split(string(data), "\n")
+	// Properties files accept LF, CRLF and CR. Only a trailing backslash
+	// immediately before the line ending continues a property.
+	text := string(data)
+	if strings.ContainsRune(text, '\r') {
+		text = strings.ReplaceAll(strings.ReplaceAll(text, "\r\n", "\n"), "\r", "\n")
+	}
+	const spaces = " \t\f"
+	lines := strings.Split(text, "\n")
 	for index := 0; index < len(lines); index++ {
 		line, startLine := lines[index], index+1
+		first := strings.TrimLeft(line, spaces)
+		if first == "" || first[0] == '#' || first[0] == '!' {
+			continue
+		}
+		var joined strings.Builder
 		for propertyLineContinues(line) && index+1 < len(lines) {
-			line = strings.TrimSuffix(line, "\\") + strings.TrimLeft(lines[index+1], " \t\f")
+			joined.WriteString(line[:len(line)-1])
 			index++
+			line = strings.TrimLeft(lines[index], spaces)
 		}
-		trimmed := strings.TrimSpace(line)
-		if trimmed == "" || strings.HasPrefix(trimmed, "#") || strings.HasPrefix(trimmed, "!") {
-			continue
+		if index+1 != startLine {
+			joined.WriteString(line)
+			line = joined.String()
 		}
-		separator := strings.IndexAny(trimmed, "=:")
-		if separator < 0 {
-			continue
+		// Properties accepts whitespace alone or before an optional = or :.
+		line = strings.TrimLeft(line, spaces)
+		key, value := line, ""
+		if i := strings.IndexAny(line, spaces+"=:"); i >= 0 {
+			key, value = line[:i], strings.TrimLeft(line[i:], spaces)
+			if value != "" && (value[0] == '=' || value[0] == ':') {
+				value = strings.TrimLeft(value[1:], spaces)
+			}
 		}
-		key := strings.TrimSpace(trimmed[:separator])
 		if key != "distributionUrl" && key != "distributionSha256Sum" {
 			continue
 		}
-		result.values[key] = unescapeJVMWrapperValue(strings.TrimSpace(trimmed[separator+1:]))
+		result.values[key] = unescapeJVMWrapperValue(value)
 		result.lines[key] = startLine
 	}
 	return result
 }
 
 func propertyLineContinues(line string) bool {
-	line = strings.TrimRight(line, " \t\r\f")
 	backslashes := 0
 	for index := len(line) - 1; index >= 0 && line[index] == '\\'; index-- {
 		backslashes++

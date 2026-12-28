@@ -28,6 +28,9 @@ func CoverageTicks(limit, read, flagged, skipped int) []Tick {
 		return max(1, part*n/total)
 	}
 	gaps := min(share(skipped), n-1)
+	if read == 0 {
+		gaps = n
+	}
 	solid := n - gaps
 	marked := min(share(flagged), solid)
 	ticks := make([]Tick, n)
@@ -44,9 +47,11 @@ func CoverageTicks(limit, read, flagged, skipped int) []Tick {
 // findings (path ".") have no file.
 func FlaggedFiles(findings []model.Finding) int {
 	files := map[string]bool{}
-	for _, f := range findings {
-		if f.Path != "" && f.Path != "." {
-			files[f.Path] = true
+	for _, finding := range findings {
+		for _, location := range finding.ReviewLocations() {
+			if location.Path != "" && location.Path != "." {
+				files[location.Path] = true
+			}
 		}
 	}
 	return len(files)

@@ -28,7 +28,7 @@ type Suppression struct {
 
 func (s Suppression) validate() error {
 	switch {
-	case s.Reason == "":
+	case strings.TrimSpace(s.Reason) == "":
 		return errors.New("every suppression needs a reason")
 	case s.Fingerprint != "" && (s.Rule != "" || s.Path != ""):
 		return errors.New("a suppression names a fingerprint or a rule and path, not both")

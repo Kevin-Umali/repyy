@@ -77,10 +77,7 @@ func sarifOut(w io.Writer, report model.Report) error {
 			} else if f.Severity == model.SeverityLow {
 				level = "note"
 			}
-			findingLocations := f.Locations
-			if len(findingLocations) == 0 {
-				findingLocations = []model.Location{{Path: f.Path, StartLine: f.Line}}
-			}
+			findingLocations := f.ReviewLocations()
 			locations := make([]sarifLocation, 0, len(findingLocations))
 			for _, findingLocation := range findingLocations {
 				loc := sarifPhysical{ArtifactLocation: sarifArtifact{URI: findingLocation.Path}}

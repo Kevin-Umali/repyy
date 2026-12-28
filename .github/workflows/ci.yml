@@ -41,6 +41,7 @@ jobs:
         with:
           paths: |
             site
+            .prettierrc.json
             .release-please-manifest.json
             docs
             demo
@@ -59,7 +60,7 @@ jobs:
       - name: Install site dependencies
         if: steps.affected.outputs.run == 'true'
         working-directory: site
-        run: npm ci
+        run: npm ci --include=dev
       - name: Check and build Astro site
         if: steps.affected.outputs.run == 'true'
         working-directory: site
@@ -101,6 +102,8 @@ jobs:
         with:
           paths: |
             :(glob)**/*.go
+            :(glob)**/testdata/**
+            site/src/data/rule-catalog.json
             Makefile
             .github/workflows
             .github/actions
@@ -146,7 +149,7 @@ jobs:
         run: python3 -m unittest discover -s scripts -p 'test_*.py'
       - name: Check Go formatting
         if: ${{ !cancelled() && steps.go.outputs.run == 'true' }}
-        run: test -z "$(gofmt -l .)"
+        run: make check-go-format GO_DIRS=.
       - name: Vet
         if: ${{ !cancelled() && steps.go.outputs.run == 'true' }}
         run: go vet ./...

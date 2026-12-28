@@ -18,7 +18,6 @@ import argparse
 import json
 import os
 import random
-import shutil
 import statistics
 import subprocess
 import sys
@@ -32,6 +31,8 @@ from cases import CASES, CONTROLS  # noqa: E402
 from config_cases import check_config_cases, load_config_cases  # noqa: E402
 
 HIGH = ("high", "critical")
+# With four default workers, 16 ten-minute scans fit the one-hour process timeout.
+RECALL_BATCH_SIZE = 16
 MANIFEST = Path(__file__).resolve().parent / "corpus.json"
 EXPECTED = Path(__file__).resolve().parent / "expected.json"
 
@@ -266,16 +267,29 @@ def fetch_pinned(work, repo):
     """Check out repo["commit"] at depth 1 into WORK/pinned/<name>, reusing a matching checkout."""
     dest = work / "pinned" / repo["name"]
     git = ["git", "-C", str(dest), "-c", "core.hooksPath=/dev/null"]
-    if (dest / ".git").is_dir():
-        head = subprocess.run([*git, "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
-        if head == repo["commit"]:
-            return dest
-        shutil.rmtree(dest)
-    dest.mkdir(parents=True)
     env = {**os.environ, "GIT_LFS_SKIP_SMUDGE": "1", "GIT_TERMINAL_PROMPT": "0"}
-    subprocess.run([*git, "init", "-q"], check=True, env=env)
-    subprocess.run([*git, "fetch", "-q", "--depth", "1", "--no-tags", repo["url"], repo["commit"]], check=True, env=env)
-    subprocess.run([*git, "checkout", "-q", "--detach", "FETCH_HEAD"], check=True, env=env)
+    if dest.is_symlink() or (dest / ".git").is_symlink():
+        raise RuntimeError(f"Refusing linked benchmark checkout at {dest}")
+    if dest.exists():
+        if (dest / ".git").is_dir():
+            head = subprocess.run([*git, "rev-parse", "HEAD"], capture_output=True, text=True, env=env, check=True)
+            if head.stdout.strip() == repo["commit"]:
+                status = subprocess.run(
+                    [*git, "status", "--porcelain", "--ignored", "--untracked-files=all"],
+                    capture_output=True, env=env, check=True,
+                )
+                if not status.stdout:
+                    return dest
+        raise RuntimeError(f"Checkout at {dest} differs from the pinned input. Preserve it and select a fresh --work directory.")
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=dest.parent) as temp:
+        checkout = Path(temp) / "checkout"
+        checkout.mkdir()
+        git = ["git", "-C", str(checkout), "-c", "core.hooksPath=/dev/null"]
+        subprocess.run([*git, "init", "-q"], check=True, env=env)
+        subprocess.run([*git, "fetch", "-q", "--depth", "1", "--no-tags", repo["url"], repo["commit"]], check=True, env=env)
+        subprocess.run([*git, "checkout", "-q", "--detach", "FETCH_HEAD"], check=True, env=env)
+        checkout.rename(dest)
     return dest
 
 
@@ -300,11 +314,18 @@ def noise(binary, env, work, malware):
     if malware:
         samples = sorted(p for p in Path(malware).expanduser().iterdir() if p.is_dir() and p.name != ".git")
         recall = {}
-        for sample in samples:
-            result, _ = scan(binary, env, sample, ("--fail-on", "critical"))
-            recall[sample.name] = sorted({f["rule_id"] for f in result["findings"] if f["severity"] in HIGH})
-            if not recall[sample.name]:
-                print(f"  MISS {sample.name}")
+        # Batch the untimed samples while keeping individual timings for pinned repositories.
+        for start in range(0, len(samples), RECALL_BATCH_SIZE):
+            batch = samples[start:start + RECALL_BATCH_SIZE]
+            report, _ = scan_report(binary, env, batch, ("--fail-on", "critical"))
+            results = {row["target"]: row for row in report["results"]}
+            if len(report["results"]) != len(batch) or set(results) != set(map(str, batch)):
+                raise RuntimeError("scan report does not match the requested recall samples")
+            for sample in batch:
+                findings = results[str(sample)].get("findings") or []
+                recall[sample.name] = sorted({f["rule_id"] for f in findings if f["severity"] in HIGH})
+                if not recall[sample.name]:
+                    print(f"  MISS {sample.name}")
         out["malware_recall"] = {"detected": sum(bool(v) for v in recall.values()), "samples": len(samples), "high_rules": recall}
         print(f"malware recall {out['malware_recall']['detected']}/{len(samples)} samples with a high finding")
     return out

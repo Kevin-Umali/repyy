@@ -6,6 +6,10 @@
 /work/
 /.bench/
 /outputs/
+/repyy-report.html
+/repyy-report.json
+/repyy-docker-report.html
+/repyy.report.html
 *.sarif
 *.scan.json
 coverage.out

@@ -49,6 +49,10 @@ class Page(HTMLParser):
         self.searchable = set()
         self.references = []
         self.csp = {}
+        self.scan_flags = set()
+        self.in_scan_flags = False
+        self.json_examples = []
+        self.example = None
 
     def handle_starttag(self, tag, attrs):
         attributes = dict(attrs)
@@ -61,6 +65,12 @@ class Page(HTMLParser):
                 if parts:
                     self.csp[parts[0]] = parts[1:]
         ident = attributes.get("id")
+        if tag == "section" and ident == "scan-flags":
+            self.in_scan_flags = True
+        if tag == "pre" and attributes.get("data-format") == "json":
+            label = attributes.get("aria-label", "JSON example")
+            self.example = []
+            self.json_examples.append((label, self.example))
         if ident:
             self.ids.append(ident)
             if "docs-searchable" in attributes.get("class", "").split():
@@ -68,6 +78,18 @@ class Page(HTMLParser):
         for key in ("href", "src"):
             if attributes.get(key):
                 self.references.append(attributes[key])
+
+    def handle_data(self, data):
+        if self.in_scan_flags:
+            self.scan_flags.update(re.findall(r"--[a-z][a-z0-9-]*", data))
+        if self.example is not None:
+            self.example.append(data)
+
+    def handle_endtag(self, tag):
+        if tag == "section":
+            self.in_scan_flags = False
+        if tag == "pre":
+            self.example = None
 
 
 def route_file(route):
@@ -82,10 +104,31 @@ def main():
 
     pages = {}
     errors = []
+    try:
+        node = (SITE / ".nvmrc").read_text().strip()
+        package = json.loads((SITE / "package.json").read_text())
+        locked = json.loads((SITE / "package-lock.json").read_text())["packages"][""]
+        if (
+            not re.fullmatch(r"\d+\.\d+\.\d+", node)
+            or (SITE / ".node-version").read_text().strip() != node
+            or package["engines"]["node"] != node
+            or locked["engines"]["node"] != node
+        ):
+            errors.append(
+                f"Match .node-version and package.json engines.node to .nvmrc ({node}) "
+                "and refresh package-lock.json"
+            )
+    except (OSError, KeyError, TypeError, json.JSONDecodeError) as error:
+        errors.append(f"Node version files: {error}")
     for path in DIST.rglob("*.html"):
         page = Page()
         page.feed(path.read_text(encoding="utf-8"))
         pages[path.resolve()] = page
+        for label, parts in page.json_examples:
+            try:
+                json.loads("".join(parts))
+            except json.JSONDecodeError as error:
+                errors.append(f"{path.relative_to(DIST)}: {label}: {error}")
         for ident, count in Counter(page.ids).items():
             if count > 1:
                 errors.append(f"{path.relative_to(DIST)}: duplicate id #{ident}")
@@ -130,29 +173,46 @@ def main():
                         f"{path.relative_to(DIST)}: missing anchor {reference}"
                     )
 
-    report = (DIST / "demo/sample/sample.html").read_text(encoding="utf-8")
-    for tag in ("style", "script"):
-        for body in re.findall(rf"<{tag}[^>]*>(.*?)</{tag}>", report, re.S):
-            digest = base64.b64encode(hashlib.sha256(body.encode()).digest()).decode()
-            if f"sha256-{digest}" not in unescape(report):
-                errors.append(f"sample.html: {tag} content does not match its CSP hash")
+    sample = DIST / "demo/sample/sample.html"
+    if sample.is_file():
+        report = sample.read_text(encoding="utf-8")
+        for tag in ("style", "script"):
+            for body in re.findall(rf"<{tag}[^>]*>(.*?)</{tag}>", report, re.S):
+                digest = base64.b64encode(
+                    hashlib.sha256(body.encode()).digest()
+                ).decode()
+                if f"sha256-{digest}" not in unescape(report):
+                    errors.append(
+                        f"sample.html: {tag} content does not match its CSP hash"
+                    )
 
     try:
         entries = json.loads((DIST / "search-index.json").read_text(encoding="utf-8"))
-    except (json.JSONDecodeError, OSError) as error:
+        if not isinstance(entries, list):
+            raise ValueError("expected an array")
+    except (ValueError, OSError) as error:
         errors.append(f"search index: {error}")
         entries = []
     indexed = set()
-    for entry in entries:
-        required = {"route", "pageTitle", "id", "title", "keywords", "text"}
-        if not isinstance(entry, dict) or set(entry) != required:
-            errors.append(f"search index: malformed entry {entry!r}")
+    required = {"route", "pageTitle", "id", "title", "keywords", "text"}
+    for position, entry in enumerate(entries):
+        if (
+            not isinstance(entry, dict)
+            or set(entry) != required
+            or not all(isinstance(value, str) for value in entry.values())
+        ):
+            errors.append(f"search index: malformed entry at index {position}")
             continue
         key = (entry["route"], entry["id"])
         if key in indexed:
             errors.append(f"search index: duplicate {entry['route']}#{entry['id']}")
         indexed.add(key)
         target = pages.get(route_file(entry["route"]).resolve())
+        if key == ("/cli/", "scan-flags") and target:
+            searchable = f"{entry['keywords']} {entry['text']}"
+            for flag in sorted(target.scan_flags):
+                if flag not in searchable:
+                    errors.append(f"search index: {flag} missing from /cli/#scan-flags")
         if (
             entry["route"] not in GUIDE_ROUTES
             or target is None
@@ -193,9 +253,9 @@ def main():
         ):
             errors.append("rule reference: rendered ruleset version missing")
         if {
-            entry["id"]
-            for entry in entries
-            if entry["route"] == "/rules/" and entry["id"].startswith("rule-")
+            ident
+            for route, ident in indexed
+            if route == "/rules/" and ident.startswith("rule-")
         } != {"rule-" + ident for ident in rule_ids}:
             errors.append("rule reference: catalog entries missing from search")
     except (OSError, KeyError, TypeError, json.JSONDecodeError) as error:

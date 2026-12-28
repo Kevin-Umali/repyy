@@ -4,15 +4,17 @@ The product site and documentation are an Astro static site. The production buil
 
 ## Local development
 
-Use the Node version declared in `.nvmrc`, then install the locked dependencies:
+Run these commands from `site/`. With nvm, `nvm install` selects the version in `.nvmrc`.
+If your version manager uses `.node-version`, select that version and skip the nvm command.
 
 ```sh
-nvm use
-npm ci
+nvm install
+npm ci --include=dev
 npm run dev
 ```
 
-The usual checks are:
+In later shells, run `nvm use` if needed. Astro and Prettier require the development dependencies.
+The documentation check uses Python 3 and reads the built site in `dist/`.
 
 ```sh
 npm run check
@@ -22,7 +24,9 @@ python3 check_docs.py
 npm run preview
 ```
 
-Run those commands from `site/`. Equivalent `site-*` targets are available in the repository Makefile.
+Run the commands above in `site/`. From the repository root, `make site-dev`, `make site-check`, `make site-build` and `make site-preview` run the matching npm scripts.
+`make site-format` rewrites files. Use `npm --prefix site run format:check` to check formatting without edits.
+`check_docs.py` reads the built `dist/`, so rebuild after changing the guides or samples.
 
 Page routes live in `src/pages/`. Reusable site chrome lives in `src/components/` and `src/layouts/`; typed guide metadata and navigation order live in `src/data/guides.ts`. Shared browser behavior is split by concern under `src/scripts/`. The build creates `dist/search-index.json` from rendered searchable sections.
 

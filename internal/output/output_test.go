@@ -178,6 +178,7 @@ func TestRemoteSourceLinkValidation(t *testing.T) {
 		"http://github.com/example/repo",
 		"https://user:secret@github.com/example/repo",
 		"https://github.com/example/repo?token=secret",
+		"https://github.com:8443/example/repo",
 		"https://github.com/example/../repo",
 		"https://example.invalid/example/repo",
 	} {
@@ -188,20 +189,41 @@ func TestRemoteSourceLinkValidation(t *testing.T) {
 	if link := remoteSourceLink(&model.SourceInfo{RepositoryURL: "https://github.com/example/repo", Revision: revision}, model.Location{Path: "../secret", StartLine: 1}); link != "" {
 		t.Errorf("traversing location produced %q", link)
 	}
+	for length, valid := range map[int]bool{39: false, 41: false, 63: false, 64: true} {
+		source := &model.SourceInfo{RepositoryURL: "https://github.com/example/repo", Revision: strings.Repeat("a", length)}
+		if (remoteSourceLink(source, location) != "") != valid {
+			t.Errorf("unexpected source link eligibility for %d-character revision", length)
+		}
+	}
 }
 
 func TestEvidenceSanitizationIsSharedByEveryFormat(t *testing.T) {
 	t.Parallel()
 	report := sampleReport()
-	report.Results[0].Findings[0].Evidence = `password = "correct horse battery staple 🔐"`
+	report.Results[0].Findings[0].Evidence = strings.Join([]string{
+		`password = "correct horse battery staple 🔐"`,
+		`{"password": "inert-json", "label": "visible"}`,
+		"access_token\t=\t'inert-tab'",
+		"Authorization: Bearer inert-header",
+		"const myAccessToken = 'inert-prefixed'",
+		"DEPLOY_CLIENT_SECRET = 'inert-service'",
+		"https://inert-url@example.invalid/project",
+		"//example.invalid/:_authToken = inert-token",
+		"//example.invalid/:_password=inert-registry",
+		"http://u:inert-http@example.test",
+		"ssh://u:inert-ssh@example.test",
+	}, "\n")
 	report.Results[0].Findings[0].Locations[0].Evidence = report.Results[0].Findings[0].Evidence
 	for _, format := range []string{"terminal", "json", "sarif", "html"} {
 		var out bytes.Buffer
 		if err := Write(&out, format, report); err != nil {
 			t.Fatalf("%s: %v", format, err)
 		}
-		if strings.Contains(out.String(), "correct horse") || !strings.Contains(out.String(), "REDACTED") || !utf8.Valid(out.Bytes()) {
-			t.Errorf("%s leaked or corrupted evidence: %s", format, out.String())
+		if strings.Contains(out.String(), "correct horse") || strings.Contains(out.String(), "inert-") || !strings.Contains(out.String(), "REDACTED") || !utf8.Valid(out.Bytes()) {
+			t.Errorf("%s leaked or corrupted evidence", format)
+		}
+		if format == "json" && !strings.Contains(out.String(), "visible") {
+			t.Error("lost neighboring non-sensitive context")
 		}
 	}
 }
@@ -216,7 +238,8 @@ func TestSourceDerivedSecretsAreRedactedAcrossFormats(t *testing.T) {
 	report.Results[0].Coverage.Warnings = []string{"warning: " + token}
 	report.Results[0].Coverage.Skipped = []string{"path/" + token}
 	report.Results[0].Source = &model.SourceInfo{RepositoryURL: "https://user:" + token + "@github.com/example/repo", Revision: strings.Repeat("a", 40)}
-	report.Results[0].Findings[0].Message = "Non-lifecycle package script downloads content: " + token
+	provider := "SK" + strings.Repeat("a", 32)
+	report.Results[0].Findings[0].Message = "Non-lifecycle package script downloads content: " + token + " " + provider + " GITHUB_TOKEN=inert-env NPM_TOKEN=inert-registry"
 	report.Results[0].Findings[0].Path = "scripts/" + token + ".js"
 	report.Results[0].Findings[0].Remediation = "Rotate " + token
 	report.Results[0].Findings[0].Locations[0].Path = "scripts/" + token + ".js"
@@ -225,8 +248,8 @@ func TestSourceDerivedSecretsAreRedactedAcrossFormats(t *testing.T) {
 		if err := Write(&out, format, report); err != nil {
 			t.Fatalf("%s: %v", format, err)
 		}
-		if strings.Contains(out.String(), token) || !strings.Contains(out.String(), "REDACTED") {
-			t.Errorf("%s leaked source-derived secret: %s", format, out.String())
+		if strings.Contains(out.String(), token) || strings.Contains(out.String(), provider) || strings.Contains(out.String(), "inert-") || !strings.Contains(out.String(), "REDACTED") {
+			t.Errorf("%s leaked source-derived secret", format)
 		}
 		if format != "terminal" && format != "html" && !json.Valid(out.Bytes()) {
 			t.Errorf("%s output is not valid JSON", format)
@@ -238,19 +261,16 @@ func TestVerdictReasonUsesHighestPriorityFinding(t *testing.T) {
 	t.Parallel()
 	report := sampleReport()
 	report.Results[0].Verdict = model.VerdictDoNotRun
-	report.Results[0].Findings = append([]model.Finding{{
-		RuleID: "INFO-001", Category: "context", Severity: model.SeverityLow, Confidence: model.ConfidenceLow,
-		Disposition: model.DispositionInformational, Context: "generated", Path: "generated.js", Line: 1,
-		Occurrences: 1, Message: "context only", Fingerprint: "sha256:info",
-	}}, report.Results[0].Findings...)
-	report.Results[0].Findings[1].RuleID = "BLOCK-001"
-	report.Results[0].Findings[1].Severity = model.SeverityCritical
-	report.Results[0].Findings[1].Disposition = model.DispositionBlock
+	report.Results[0].Findings = []model.Finding{
+		{RuleID: "INFO-001", Path: "a.js", Severity: model.SeverityCritical, Confidence: model.ConfidenceHigh, Disposition: model.DispositionInformational},
+		{RuleID: "BLOCK-002", Path: "z.js", Severity: model.SeverityCritical, Confidence: model.ConfidenceHigh, Disposition: model.DispositionBlock},
+		{RuleID: "BLOCK-001", Path: "b.js", Severity: model.SeverityCritical, Confidence: model.ConfidenceHigh, Disposition: model.DispositionBlock},
+	}
 	var out bytes.Buffer
 	if err := Write(&out, "terminal", report); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(out.String(), "why: BLOCK-001") {
+	if !strings.Contains(out.String(), "why: BLOCK-001 at b.js") {
 		t.Fatalf("wrong verdict reason: %s", out.String())
 	}
 }
@@ -271,16 +291,16 @@ func TestTerminalShowsCorrelationProvenance(t *testing.T) {
 func TestHumanReportsNeutralizeControlCharacters(t *testing.T) {
 	t.Parallel()
 	report := sampleReport()
-	report.Results[0].Target = "fixture\x1b[2J"
+	report.Results[0].Target = "fixture\x1b[2J\u202e"
 	report.Results[0].Findings[0].Message = "finding\x1b[31m"
-	report.Results[0].Findings[0].Locations[0].Evidence = "evidence\x1b[2J"
+	report.Results[0].Findings[0].Locations[0].Evidence = "evidence\x1b[2J\u2067"
 	for _, format := range []string{"terminal", "html"} {
 		var out bytes.Buffer
 		if err := Write(&out, format, report); err != nil {
 			t.Fatal(err)
 		}
-		if bytes.Contains(out.Bytes(), []byte{0x1b}) || !strings.Contains(out.String(), "�") {
-			t.Errorf("%s retained terminal controls: %q", format, out.String())
+		if strings.ContainsAny(out.String(), "\x1b\u202e\u2067") || !strings.Contains(out.String(), "�") {
+			t.Errorf("%s retained display controls", format)
 		}
 	}
 }
@@ -310,10 +330,12 @@ func TestHTMLShowsSanitizedBackendErrorAndAllFindingFiles(t *testing.T) {
 	t.Parallel()
 	report := sampleReport()
 	report.Results[0].Verdict = model.VerdictIncomplete
+	report.Results[0].Coverage = model.Coverage{FilesScanned: 2}
 	report.Results[0].Error = `docker failed <script>alert("secret")</script>`
 	report.Results[0].Findings[0].Locations = []model.Location{
 		{Path: "first.txt", StartLine: 2, Evidence: "one"},
 		{Path: "second.txt", StartLine: 8, Evidence: "two"},
+		{Path: "first.txt", StartLine: 12, Evidence: "three"},
 	}
 	var out bytes.Buffer
 	if err := Write(&out, "html", report); err != nil {
@@ -326,6 +348,24 @@ func TestHTMLShowsSanitizedBackendErrorAndAllFindingFiles(t *testing.T) {
 	}
 	if strings.Contains(html, "<script>alert") || !strings.Contains(html, `data-file="first.txt`) || !strings.Contains(html, "second.txt\">") {
 		t.Fatalf("error or location escaped unsafely: %s", html)
+	}
+	if !strings.Contains(html, "2 files read, 2 with findings") || strings.Count(html, `class="file-row"`) != 2 {
+		t.Fatal("coverage and file list should count each affected file once")
+	}
+}
+
+func TestCoverageTicksWithOnlySkippedAreas(t *testing.T) {
+	t.Parallel()
+	for _, skipped := range []int{0, 1, 65} {
+		ticks := CoverageTicks(64, 0, 0, skipped)
+		if len(ticks) != min(64, skipped) {
+			t.Fatalf("%d skipped areas produced %d ticks", skipped, len(ticks))
+		}
+		for _, tick := range ticks {
+			if tick != TickSkipped {
+				t.Fatalf("reported a file read when all %d areas were skipped", skipped)
+			}
+		}
 	}
 }
 

@@ -2,16 +2,13 @@ package tui
 
 import (
 	"errors"
-	"fmt"
 	"os"
 	"strings"
 
-	"charm.land/bubbles/v2/key"
 	"charm.land/bubbles/v2/viewport"
 	tea "charm.land/bubbletea/v2"
 	"charm.land/huh/v2"
 	"charm.land/lipgloss/v2"
-	"github.com/charmbracelet/x/ansi"
 
 	"github.com/Kevin-Umali/repyy/internal/model"
 	"github.com/Kevin-Umali/repyy/internal/output"
@@ -248,29 +245,4 @@ func (m *session) retry(msg tea.Msg) tea.Cmd {
 		}
 	}
 	return nil
-}
-
-func (m *session) formScreen() (string, string, []key.Binding) {
-	enter := hint("enter", "continue")
-	back := hint("esc", "cancel")
-	switch m.phase {
-	case home:
-		return "Home", m.homeView(), m.homeKeys()
-	case workspace:
-		return "Workspace", "\n" + m.form.View(), []key.Binding{hint("↑↓", "choose"), enter, hint("esc", "home"), quitKey}
-	case workspaceGuide:
-		return string(m.audience), m.workflowGuide.View(), []key.Binding{hint("↑↓", "scroll"), hint("esc", "workspace"), quitKey}
-	case enteringTarget:
-		return "Scan a repository", "\n" + m.form.View(), []key.Binding{hint("enter", "scan"), back}
-	case choosingFormat:
-		return "Export report", "\n" + m.form.View(), []key.Binding{hint("↑↓", "choose"), enter, back}
-	case enteringDestination:
-		body := m.form.View()
-		if m.exportMessage != "" {
-			body = warning.Render(ansi.Wrap(m.exportMessage, m.bodyWidth(), "")) + "\n\n" + body
-		}
-		return "Export report", body, []key.Binding{hint("enter", "save"), back}
-	default:
-		return "Export report", fmt.Sprintf("Saving %s report…", strings.ToUpper(m.exportFormat)), nil
-	}
 }

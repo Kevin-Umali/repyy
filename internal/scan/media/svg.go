@@ -90,8 +90,7 @@ func activeSVGReason(data []byte) (string, bool) {
 }
 
 func innerPath(path string) string {
-	parts := strings.Split(filepath.ToSlash(path), "!")
-	return parts[len(parts)-1]
+	return filepath.ToSlash(path[strings.LastIndexByte(path, '!')+1:])
 }
 
 func activeElement(element xml.StartElement) string {

@@ -2,7 +2,9 @@ package supplychain
 
 import (
 	"encoding/json"
+	"maps"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -39,19 +41,20 @@ func isNPMInstallHook(name string) bool {
 }
 
 func (d Detector) scanNPMScripts(path string, data []byte, scripts map[string]string, add func(model.Finding)) {
+	lineFor := manifest.DeclarationLookup(data, maps.Keys(scripts))
 	for name, cmd := range scripts {
 		if isNPMInstallHook(name) {
 			severity, confidence := model.SeverityMedium, model.ConfidenceMedium
 			if suspiciousCommand(cmd) {
 				severity, confidence = model.SeverityCritical, model.ConfidenceHigh
 			}
-			f := d.finding("PKG-001", "package-lifecycle", severity, confidence, path, lineForToken(data, name), "Package lifecycle script: "+name, d.safeEvidence([]byte(cmd)), "Review this script before installing dependencies.")
+			f := d.finding("PKG-001", "package-lifecycle", severity, confidence, path, lineFor(name), "Package lifecycle script: "+name, d.safeEvidence([]byte(cmd)), "Review this script before installing dependencies.")
 			f.Context = "manifest-hook"
 			add(f)
 			continue
 		}
 		if suspiciousCommand(cmd) {
-			f := d.finding("PKG-007", "package-script", model.SeverityHigh, model.ConfidenceMedium, path, lineForToken(data, name), "Non-lifecycle package script downloads and executes content: "+name, d.safeEvidence([]byte(cmd)), "Review the script before running package-manager commands such as test, dev, or start.")
+			f := d.finding("PKG-007", "package-script", model.SeverityHigh, model.ConfidenceMedium, path, lineFor(name), "Non-lifecycle package script downloads and executes content: "+name, d.safeEvidence([]byte(cmd)), "Review the script before running package-manager commands such as test, dev, or start.")
 			f.Context = "manifest-hook"
 			add(f)
 		}
@@ -65,14 +68,15 @@ func (d Detector) scanNPMDependencies(path string, data []byte, pkg packageJSON,
 			dependencies[name] = version
 		}
 	}
+	lineFor := manifest.DeclarationLookup(data, maps.Keys(dependencies))
 	for name, version := range dependencies {
 		if target, _, alias := manifest.NPMAlias(version); alias && target != name {
-			f := d.finding("PKG-009", "dependency-alias", model.SeverityMedium, model.ConfidenceMedium, path, lineForToken(data, name), "Dependency alias changes package identity: "+name, "actual package: "+d.safeEvidence([]byte(target)), "Verify the alias target, publisher, and resolved artifact before installing.")
+			f := d.finding("PKG-009", "dependency-alias", model.SeverityMedium, model.ConfidenceMedium, path, lineFor(name), "Dependency alias changes package identity: "+name, "actual package: "+d.safeEvidence([]byte(target)), "Verify the alias target, publisher, and resolved artifact before installing.")
 			f.Context = "manifest"
 			add(f)
 		}
 		if source, ok := nonRegistryNPMSource(version); ok {
-			line := lineForToken(data, name)
+			line := lineFor(name)
 			if _, target, _ := strings.Cut(strings.TrimSpace(version), ":"); repositoryDirectory(path, target) {
 				f := d.finding("PKG-002", "suspicious-dependency-source", model.SeverityLow, model.ConfidenceHigh, path, line, "Dependency resolves to a directory inside the repository: "+name, "source type: "+source, "The directory is part of this scan; review it like the rest of the repository.")
 				f.Context = "manifest"
@@ -82,10 +86,10 @@ func (d Detector) scanNPMDependencies(path string, data []byte, pkg packageJSON,
 			add(d.finding("PKG-002", "suspicious-dependency-source", model.SeverityHigh, model.ConfidenceMedium, path, line, "Dependency uses a non-registry source: "+name, "source type: "+source, "Verify the dependency source and pin it to an immutable trusted revision."))
 		}
 		if version == "0.0.0" || version == "0.0.1" {
-			add(d.finding("PKG-003", "suspicious-dependency-version", model.SeverityMedium, model.ConfidenceMedium, path, lineForToken(data, name), "Dependency uses a placeholder-like version: "+name, "version: "+version, "Verify the package name and version."))
+			add(d.finding("PKG-003", "suspicious-dependency-version", model.SeverityMedium, model.ConfidenceMedium, path, lineFor(name), "Dependency uses a placeholder-like version: "+name, "version: "+version, "Verify the package name and version."))
 		}
 		if inflatedMajorVersion(version) {
-			f := d.finding("PKG-005", "dependency-confusion", model.SeverityMedium, model.ConfidenceMedium, path, lineForToken(data, name), "Dependency uses an unusually high major version: "+name, "version: "+d.safeEvidence([]byte(version)), "Verify whether a public package is shadowing an internal dependency and inspect the resolved registry and integrity hash.")
+			f := d.finding("PKG-005", "dependency-confusion", model.SeverityMedium, model.ConfidenceMedium, path, lineFor(name), "Dependency uses an unusually high major version: "+name, "version: "+d.safeEvidence([]byte(version)), "Verify whether a public package is shadowing an internal dependency and inspect the resolved registry and integrity hash.")
 			f.Context = "manifest"
 			add(f)
 		}
@@ -97,9 +101,11 @@ func (d Detector) scanNPMBinaries(path string, data []byte, bin any, add func(mo
 		return
 	}
 	add(d.finding("PKG-004", "package-binary", model.SeverityLow, model.ConfidenceMedium, path, lineForToken(data, "bin"), "Package exposes an executable command", "package.json contains a bin field", "Inspect the referenced executable before installing globally."))
-	for _, target := range binTargets(bin) {
+	targets := binTargets(bin)
+	lineFor := manifest.DeclarationLookup(data, slices.Values(targets))
+	for _, target := range targets {
 		if escapingManifestPath(target) || suspiciousBinTarget(target) {
-			f := d.finding("PKG-006", "package-binary", model.SeverityHigh, model.ConfidenceHigh, path, lineForToken(data, target), "Package bin target escapes the package or embeds execution behavior", d.safeEvidence([]byte(target)), "Do not install the package until the bin target is constrained to a reviewed local file.")
+			f := d.finding("PKG-006", "package-binary", model.SeverityHigh, model.ConfidenceHigh, path, lineFor(target), "Package bin target escapes the package or embeds execution behavior", d.safeEvidence([]byte(target)), "Do not install the package until the bin target is constrained to a reviewed local file.")
 			f.Context = "manifest-hook"
 			add(f)
 		}
@@ -151,7 +157,7 @@ func nonRegistryNPMSource(spec string) (string, bool) {
 		}
 	}
 	// npm also accepts the unqualified GitHub shorthand owner/repository.
-	if parts := strings.SplitN(lower, "#", 2); len(parts[0]) > 0 && strings.Count(parts[0], "/") == 1 && !strings.ContainsAny(parts[0], " \t:@") {
+	if repo, _, _ := strings.Cut(lower, "#"); strings.Count(repo, "/") == 1 && !strings.ContainsAny(repo, " \t:@") {
 		return "github shorthand", true
 	}
 	return "", false
@@ -176,29 +182,36 @@ func (d Detector) scanNPMOverrides(path string, data []byte, add func(model.Find
 		if json.Unmarshal(section.raw, &entries) != nil {
 			continue
 		}
-		walkPackageOverrides(entries, func(name, spec string) {
+		lineFor := manifest.DeclarationLookup(data, func(yield func(string) bool) {
+			walkPackageOverrides(entries, func(_, spec string) bool { return yield(spec) }, section.name)
+		})
+		walkPackageOverrides(entries, func(name, spec string) bool {
 			if source, ok := nonRegistryNPMSource(spec); ok {
-				f := d.finding("PKG-008", "dependency-override", model.SeverityHigh, model.ConfidenceMedium, path, lineForToken(data, spec), "Dependency override redirects "+name+" to a non-registry source", "source type: "+source, "Review the override and pin it to a trusted immutable artifact.")
+				f := d.finding("PKG-008", "dependency-override", model.SeverityHigh, model.ConfidenceMedium, path, lineFor(spec), "Dependency override redirects "+name+" to a non-registry source", "source type: "+source, "Review the override and pin it to a trusted immutable artifact.")
 				f.Context = "manifest"
 				add(f)
 			} else if target, _, alias := manifest.NPMAlias(spec); alias && target != name {
-				f := d.finding("PKG-008", "dependency-override", model.SeverityHigh, model.ConfidenceMedium, path, lineForToken(data, spec), "Dependency override changes package identity: "+name, "actual package: "+d.safeEvidence([]byte(target)), "Verify the replacement package, publisher, and resolved artifact before installing.")
+				f := d.finding("PKG-008", "dependency-override", model.SeverityHigh, model.ConfidenceMedium, path, lineFor(spec), "Dependency override changes package identity: "+name, "actual package: "+d.safeEvidence([]byte(target)), "Verify the replacement package, publisher, and resolved artifact before installing.")
 				f.Context = "manifest"
 				add(f)
 			}
+			return true
 		}, section.name)
 	}
 }
 
-func walkPackageOverrides(value any, visit func(name, spec string), name string) {
+func walkPackageOverrides(value any, visit func(name, spec string) bool, name string) bool {
 	switch current := value.(type) {
 	case string:
-		visit(name, current)
+		return visit(name, current)
 	case map[string]any:
 		for key, nested := range current {
-			walkPackageOverrides(nested, visit, key)
+			if !walkPackageOverrides(nested, visit, key) {
+				return false
+			}
 		}
 	}
+	return true
 }
 
 func (d Detector) scanYarnRuntime(path string, data []byte, add func(model.Finding)) {
@@ -221,6 +234,13 @@ func (d Detector) scanYarnRuntime(path string, data []byte, add func(model.Findi
 		f.Context = "manifest-hook"
 		add(f)
 	}
+	lineFor := manifest.DeclarationLookup(data, func(yield func(string) bool) {
+		for _, plugin := range doc.Plugins {
+			if !yield(plugin.Path) {
+				return
+			}
+		}
+	})
 	for _, plugin := range doc.Plugins {
 		if plugin.Path == "" {
 			continue
@@ -229,7 +249,7 @@ func (d Detector) scanYarnRuntime(path string, data []byte, add func(model.Findi
 		if escapingManifestPath(plugin.Path) || strings.Contains(plugin.Path, "://") {
 			severity = model.SeverityHigh
 		}
-		f := d.finding("YARN-002", "package-manager-plugin", severity, model.ConfidenceHigh, path, lineForToken(data, plugin.Path), "Project loads a Yarn plugin", d.safeEvidence([]byte(plugin.Path)), "Inspect the plugin source and provenance before running yarn commands.")
+		f := d.finding("YARN-002", "package-manager-plugin", severity, model.ConfidenceHigh, path, lineFor(plugin.Path), "Project loads a Yarn plugin", d.safeEvidence([]byte(plugin.Path)), "Inspect the plugin source and provenance before running yarn commands.")
 		f.Context = "manifest-hook"
 		add(f)
 	}

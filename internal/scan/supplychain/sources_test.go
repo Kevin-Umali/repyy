@@ -2,11 +2,12 @@ package supplychain_test
 
 import (
 	"context"
-	"github.com/Kevin-Umali/repyy/internal/scan"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/Kevin-Umali/repyy/internal/model"
+	"github.com/Kevin-Umali/repyy/internal/scan"
 )
 
 func TestNPMNonRegistrySourcesAcrossDependencyScopesAndOverrides(t *testing.T) {
@@ -16,7 +17,7 @@ func TestNPMNonRegistrySourcesAcrossDependencyScopesAndOverrides(t *testing.T) {
   "peerDependencies": {"peer": "file:../peer"},
   "overrides": {"outer": {"inner": "git+https://fixture.invalid/fork.git"}},
   "resolutions": {"another": "https://fixture.invalid/pkg.tgz"},
-  "pnpm": {"overrides": {"last": "file:./last"}}
+  "pnpm": {"overrides": {"last": "file:./last", "another-copy": "https://fixture.invalid/pkg.tgz"}}
 }`)
 	if !hasRule(findings, "PKG-002") || !hasRule(findings, "PKG-008") {
 		t.Fatalf("non-registry sources escaped review: %+v", findings)
@@ -24,6 +25,16 @@ func TestNPMNonRegistrySourcesAcrossDependencyScopesAndOverrides(t *testing.T) {
 	finding, _ := ruleFinding(findings, "PKG-008")
 	if finding.Severity != model.SeverityHigh || finding.Context != "manifest" {
 		t.Fatalf("override risk was misclassified: %+v", finding)
+	}
+	var lines []int
+	for _, f := range findings {
+		if f.RuleID == "PKG-008" {
+			lines = append(lines, f.Line)
+		}
+	}
+	// Both uses of the tarball refer to its first complete occurrence.
+	if !slices.Equal(lines, []int{4, 5, 5, 6}) {
+		t.Fatalf("wrong override locations: %v", lines)
 	}
 	benign := scanInertPackageFixture(t, "package.json", `{"dependencies":{"ordinary":"^1.2.3"},"overrides":{"ordinary":"1.2.4"},"resolutions":{"other":"^2.0.0"}}`)
 	if hasRule(benign, "PKG-002") || hasRule(benign, "PKG-008") {

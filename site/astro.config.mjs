@@ -1,4 +1,5 @@
 import { defineConfig } from "astro/config";
+import { decodeHTMLStrict } from "entities";
 import { promises as fs } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -15,16 +16,13 @@ async function htmlFiles(directory) {
 }
 
 function textContent(markup) {
-  return markup
+  const text = markup
     .replace(/<script[\s\S]*?<\/script>/gi, " ")
     .replace(/<style[\s\S]*?<\/style>/gi, " ")
     .replace(/<[^>]+>/g, " ")
-    .replace(/&(?:nbsp|#160);/g, " ")
-    .replace(/&(?:ldquo|rdquo|quot);/g, '"')
-    .replace(/&(?:rsquo|apos|#39);/g, "'")
-    .replace(/&amp;/g, "&")
-    .replace(/\s+/g, " ")
-    .trim();
+    .replace(/&(?:ldquo|rdquo);/g, '"')
+    .replace(/&rsquo;/g, "'");
+  return decodeHTMLStrict(text).replace(/\s+/g, " ").trim();
 }
 
 function searchIndex() {
@@ -47,8 +45,12 @@ function searchIndex() {
             const id = section[1].match(/\bid="([^"]+)"/)?.[1];
             if (!id) continue;
             const title = textContent(section[2].match(/<h[12][^>]*>([\s\S]*?)<\/h[12]>/i)?.[1] || id);
-            const keywords = textContent(section[1].match(/\bdata-search="([^"]*)"/)?.[1] ?? "");
-            index.push({ route, pageTitle, id, title, keywords, text: textContent(section[2]).slice(0, 1200) });
+            const terms = textContent(section[1].match(/\bdata-search="([^"]*)"/)?.[1] ?? "");
+            const body = textContent(section[2]);
+            // Keep exact flags searchable even when the reference extends past the excerpt.
+            const flags = new Set(body.match(/--[a-z][a-z0-9-]*/g));
+            const keywords = [terms, ...flags].join(" ").trim();
+            index.push({ route, pageTitle, id, title, keywords, text: body.slice(0, 1200) });
           }
         }
         index.sort((a, b) => a.route.localeCompare(b.route) || a.id.localeCompare(b.id));

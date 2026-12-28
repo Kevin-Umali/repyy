@@ -9,7 +9,8 @@ const PKG_002 = {
   rule: "PKG-002",
   category: "suspicious dependency source",
   action: "Verify the dependency source and pin it to an immutable trusted revision.",
-  evidence: '"ui-kit": "git+https://git.example.dev/ui-kit.git"',
+  evidence: "source type: git+",
+  disposition: "review",
 };
 const PKG_001 = {
   title: "Package lifecycle script: postinstall",
@@ -18,8 +19,9 @@ const PKG_001 = {
   at: "package.json:6",
   rule: "PKG-001",
   category: "package lifecycle",
-  action: "Review the script before installing dependencies.",
-  evidence: '"postinstall": "node scripts/setup.js"',
+  action: "Review this script before installing dependencies.",
+  evidence: "node scripts/setup.js",
+  disposition: "review",
 };
 const REPO_002 = {
   title: "Repository has no top-level license",
@@ -28,8 +30,9 @@ const REPO_002 = {
   at: ".",
   rule: "REPO-002",
   category: "repository hygiene",
-  action: "Clarify the code origin and permitted use.",
-  evidence: "",
+  action: "Clarify the code's origin and permitted use before redistributing it.",
+  evidence: "license file not found",
+  disposition: "harden",
 };
 
 export const scenarios = {
@@ -51,7 +54,7 @@ export const scenarios = {
     elapsed: "1.79s",
     complete: false,
     findings: [PKG_001],
-    skipped: ["fixtures/sample.zip!vendor.zip!deps.zip (archive-depth limit)"],
+    skipped: ["fixtures/sample.zip!vendor.zip!deps.zip!sdk.zip (archive-depth limit)"],
   },
 };
 
@@ -245,7 +248,7 @@ export function detail(selected = 0, { scenario = "sample" } = {}) {
     ...wrap(f.action, WIDTH),
   ];
   if (f.evidence) body.push("", label("evidence"), `{${HUE[f.severity]}:│} ${f.evidence}`);
-  body.push("", label("detection"), `${f.rule} · ${f.category} · review`);
+  body.push("", label("detection"), `${f.rule} · ${f.category} · ${f.disposition}`);
   return frame(
     body,
     [

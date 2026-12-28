@@ -106,11 +106,10 @@ func jsCatchForSource(code []byte, tries []jsScope, source int, budget *jsAnalys
 	return string(rest[match[2]:match[3]]), jsScope{opening, end}, limited
 }
 
-func jsSimpleAlias(code []byte, base string, pattern *regexp.Regexp, budget *jsAnalysisBudget) ([]string, string) {
-	if limited := budget.check(len(code)); limited != "" {
-		return nil, limited
+func appendJSResponseAliases(aliases []string, code []byte, pattern *regexp.Regexp) ([]string, string) {
+	if !bytes.Contains(code, []byte("data")) {
+		return aliases, ""
 	}
-	aliases := []string{base}
 	for _, match := range pattern.FindAllSubmatch(code, 8) {
 		if len(aliases) >= 8 {
 			return nil, "JavaScript flow response-alias limit"
@@ -297,6 +296,8 @@ func (s *Scanner) scanJSAxiosFlowWithBudget(path string, data []byte, add func(m
 			}
 		}
 		var aliasPattern *regexp.Regexp
+		responseAliases := []string{response}
+		aliasStart := end
 		for _, sink := range sinks {
 			pairs++
 			if pairs > 8192 {
@@ -325,7 +326,15 @@ func (s *Scanner) scanJSAxiosFlowWithBudget(path string, data []byte, add func(m
 					if aliasPattern == nil {
 						aliasPattern = regexp.MustCompile(`\b(?:const|let|var)\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*` + regexp.QuoteMeta(response) + `\s*\.\s*data\b`)
 					}
-					responseAliases, limited := jsSimpleAlias(code[end:sink[0]], response, aliasPattern, budget)
+					// Charge the same source-to-sink distance even when reusing aliases.
+					if limited := budget.check(sink[0] - end); limited != "" {
+						incomplete(limited)
+						return
+					}
+					// Sinks are ordered. Each starts at a word boundary and cannot
+					// occur inside a response.data declaration.
+					responseAliases, limited = appendJSResponseAliases(responseAliases, code[aliasStart:sink[0]], aliasPattern)
+					aliasStart = sink[0]
 					if limited != "" {
 						incomplete(limited)
 						return

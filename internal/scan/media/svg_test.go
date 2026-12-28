@@ -292,6 +292,15 @@ func TestFontTableGraphIntegrity(t *testing.T) {
 		fontFixtureTable{tag: "name", body: []byte("one")},
 		fontFixtureTable{tag: "name", body: []byte("two")},
 	)
+	overlap := sfntFixture(
+		fontFixtureTable{tag: "name", body: []byte("one")},
+		fontFixtureTable{tag: "cmap", body: []byte("two")},
+		fontFixtureTable{tag: "post", body: []byte("three")},
+	)
+	// Reverse the first two offsets, then overlap both with the third table.
+	copy(overlap[52:56], overlap[20:24])
+	copy(overlap[20:24], overlap[36:40])
+	copy(overlap[36:40], overlap[52:56])
 	misaligned := sfntFixture(fontFixtureTable{tag: "name", body: []byte("fixture")})
 	binary.BigEndian.PutUint32(misaligned[20:24], binary.BigEndian.Uint32(misaligned[20:24])+1)
 	invalidHead := make([]byte, 54)
@@ -348,6 +357,7 @@ func TestFontTableGraphIntegrity(t *testing.T) {
 		ext  string
 	}{
 		{"duplicate table tag", duplicate, ".ttf"},
+		{"out-of-order overlapping tables", overlap, ".ttf"},
 		{"misaligned table offset", misaligned, ".ttf"},
 		{"invalid head magic", sfntFixture(fontFixtureTable{tag: "head", body: invalidHead}), ".ttf"},
 		{"invalid collection face", invalidCollection, ".ttc"},
@@ -368,6 +378,12 @@ func TestFontTableGraphIntegrity(t *testing.T) {
 			_, findings := scan.New(scan.Options{}).Scan(context.Background(), root)
 			if !hasRule(findings, "FONT-003") {
 				t.Fatalf("malformed font table graph was accepted: %+v", findings)
+			}
+			if tc.name == "out-of-order overlapping tables" {
+				f, _ := ruleFinding(findings, "FONT-003")
+				if !strings.Contains(f.Evidence, "name") || !strings.Contains(f.Evidence, "post") {
+					t.Fatalf("expected the first conflicting table in directory order: %s", f.Evidence)
+				}
 			}
 			if strings.HasPrefix(tc.name, "malformed OpenType SVG") && hasRule(findings, "FONT-004") {
 				t.Fatalf("malformed SVG table was classified as active content: %+v", findings)
@@ -390,6 +406,21 @@ func TestFontProgramsAndEmbeddedSVGAreReported(t *testing.T) {
 	svgOffset := binary.BigEndian.Uint32(sfntSVG[20:24])
 	svgLength := binary.BigEndian.Uint32(sfntSVG[24:28])
 	svgTable := sfntSVG[svgOffset : svgOffset+svgLength]
+	// A program may follow the stored compressed bytes, even if the first
+	// table's expanded size would span the program's file offset.
+	compressed := woffFixture("name", make([]byte, 256), true)
+	programOffset := (len(compressed) + 20 + 3) &^ 3
+	adjacent := make([]byte, programOffset+4)
+	copy(adjacent, compressed[:64])
+	copy(adjacent[84:], compressed[64:])
+	binary.BigEndian.PutUint32(adjacent[8:], uint32(len(adjacent)))
+	binary.BigEndian.PutUint16(adjacent[12:], 2)
+	binary.BigEndian.PutUint32(adjacent[16:], 12+2*16+256+4)
+	binary.BigEndian.PutUint32(adjacent[48:], 84)
+	copy(adjacent[64:], "prep")
+	binary.BigEndian.PutUint32(adjacent[68:], uint32(programOffset))
+	binary.BigEndian.PutUint32(adjacent[72:], 4)
+	binary.BigEndian.PutUint32(adjacent[76:], 4)
 	for _, tc := range []struct {
 		name string
 		font []byte
@@ -401,6 +432,7 @@ func TestFontProgramsAndEmbeddedSVGAreReported(t *testing.T) {
 		{"compressed active OpenType SVG", svgFontDocumentFixture(compressedSVG.Bytes()), "FONT-004", ".ttf"},
 		{"active SVG in WOFF", woffFixture("SVG ", svgTable, true), "FONT-004", ".woff"},
 		{"program in WOFF", woffFixture("fpgm", []byte{0x2c, 0x2d}, true), "FONT-005", ".woff"},
+		{"program after compressed WOFF table", adjacent, "FONT-005", ".woff"},
 		{"compressed PE in WOFF", woffFixture("name", ttfWithEmbeddedPE()[28:], true), "FONT-003", ".woff"},
 		{"passive OpenType SVG", svgFontFixture(`<svg xmlns="http://www.w3.org/2000/svg"><path d="M0 0"/></svg>`), "", ".ttf"},
 	} {
@@ -617,6 +649,31 @@ func TestActiveSVGDoesNotHideLaterMalformedDocument(t *testing.T) {
 	}
 }
 
+func TestTrueTypeCollectionSharedSVGTable(t *testing.T) {
+	t.Parallel()
+	font := svgFontFixture(`<svg><script>void 0</script></svg>`)
+	const faces, directorySize = 3, 28
+	const tableOffset = 12 + 4*faces + directorySize*faces
+	body := make([]byte, tableOffset)
+	copy(body, "ttcf")
+	binary.BigEndian.PutUint32(body[8:12], faces)
+	for face := range faces {
+		offset := 12 + 4*faces + directorySize*face
+		binary.BigEndian.PutUint32(body[12+4*face:], uint32(offset))
+		copy(body[offset:], font[:directorySize])
+		binary.BigEndian.PutUint32(body[offset+20:], tableOffset)
+	}
+	// The last face shares the start offset but truncates the table.
+	binary.BigEndian.PutUint32(body[tableOffset-4:], uint32(len(font)-directorySize-1))
+	root := t.TempDir()
+	writeBytesFixture(t, root, "faces.ttc", append(body, font[directorySize:]...))
+	_, findings := scan.New(scan.Options{}).Scan(t.Context(), root)
+	active, ok := ruleFinding(findings, "FONT-004")
+	if !ok || active.Occurrences != 2 || !hasRule(findings, "FONT-003") {
+		t.Fatalf("shared or truncated SVG table misclassified: %+v", findings)
+	}
+}
+
 func TestTrueTypeCollectionAggregateTableLimit(t *testing.T) {
 	t.Parallel()
 	const tableCount = 4096
@@ -661,7 +718,7 @@ func TestMalformedFontFixtureIsContextual(t *testing.T) {
 
 func TestOpenTypeSVGAggregateExpansionLimit(t *testing.T) {
 	t.Parallel()
-	document := []byte(`<svg xmlns="http://www.w3.org/2000/svg"><!--` + strings.Repeat("a", 5<<20) + `--></svg>`)
+	document := []byte(`<svg xmlns="http://www.w3.org/2000/svg"><!--` + strings.Repeat("a", 3<<20) + `--></svg>`)
 	var compressed bytes.Buffer
 	writer := gzip.NewWriter(&compressed)
 	if _, err := writer.Write(document); err != nil {
@@ -671,15 +728,17 @@ func TestOpenTypeSVGAggregateExpansionLimit(t *testing.T) {
 		t.Fatal(err)
 	}
 	payload := compressed.Bytes()
-	documentList := make([]byte, 26+2*len(payload))
-	binary.BigEndian.PutUint16(documentList[:2], 2)
-	for index := 0; index < 2; index++ {
+	// The third glyph refers back to the first document. Its expanded size
+	// still brings total inspection over 8 MiB.
+	documentList := make([]byte, 38+2*len(payload))
+	binary.BigEndian.PutUint16(documentList[:2], 3)
+	for index, doc := range []int{0, 1, 0} {
 		entry := 2 + 12*index
 		binary.BigEndian.PutUint16(documentList[entry:entry+2], uint16(index))
 		binary.BigEndian.PutUint16(documentList[entry+2:entry+4], uint16(index))
-		binary.BigEndian.PutUint32(documentList[entry+4:entry+8], uint32(26+index*len(payload)))
+		binary.BigEndian.PutUint32(documentList[entry+4:entry+8], uint32(38+doc*len(payload)))
 		binary.BigEndian.PutUint32(documentList[entry+8:entry+12], uint32(len(payload)))
-		copy(documentList[26+index*len(payload):], payload)
+		copy(documentList[38+doc*len(payload):], payload)
 	}
 	table := make([]byte, 10+len(documentList))
 	binary.BigEndian.PutUint32(table[2:6], 10)

@@ -53,6 +53,43 @@ func TestJSAxiosFlowWorkLimitIsIncomplete(t *testing.T) {
 			t.Fatalf("run %d did not stop deterministically: %+v; findings=%v", run, coverage, found)
 		}
 	}
+	// Several distant calls can exhaust the work budget even when they
+	// share the same aliases. Retain the earlier supported flow.
+	distant := "async function load() { const reply = await axios.get(endpoint);\n" +
+		"const item = reply.data; eval(item);\n" + strings.Repeat(" ", 32<<10) +
+		strings.Repeat("pattern.eval(local);\n", 40) + "}"
+	coverage := model.Coverage{Complete: true}
+	findings := 0
+	budget := newJSAnalysisBudget(t.Context(), "flow", 1<<20, time.Minute)
+	New(Options{}).scanJSAxiosFlowWithBudget("source.js", []byte(distant), func(model.Finding) { findings++ }, &coverage, budget)
+	if coverage.Complete || findings != 1 || len(coverage.Skipped) != 1 || !strings.Contains(coverage.Skipped[0], "flow work limit") {
+		t.Fatalf("overlapping source-to-sink spans lost evidence or bypassed the work limit: %+v; findings=%d", coverage, findings)
+	}
+}
+
+func TestJSAxiosFlowAliasesFollowDeclarationOrder(t *testing.T) {
+	t.Parallel()
+	source := "async function load() {\n" +
+		"const reply = await axios.get(endpoint);\n" +
+		"eval(later);\n" +
+		"const first = reply.data;\n" +
+		"eval(first);\n" +
+		"const later = reply . data;\n" +
+		"eval(later);\n" +
+		"eval(first);\n"
+	for i := range 6 {
+		source += fmt.Sprintf("const next%d = reply.data;\n", i)
+	}
+	source += "eval(reply.data);\n}"
+	coverage := model.Coverage{Complete: true}
+	var lines []int
+	New(Options{}).scanJSAxiosFlow(t.Context(), "source.js", []byte(source), func(f model.Finding) {
+		lines = append(lines, f.Line)
+	}, &coverage)
+	if len(lines) != 3 || lines[0] != 5 || lines[1] != 7 || lines[2] != 8 ||
+		coverage.Complete || len(coverage.Skipped) != 1 || !strings.Contains(coverage.Skipped[0], "response-alias limit") {
+		t.Fatalf("unexpected sinks or alias limit: lines=%v coverage=%+v", lines, coverage)
+	}
 }
 
 func TestJSAxiosFlowLimitsPreserveCoverage(t *testing.T) {

@@ -24,10 +24,18 @@ class IngestionTests(unittest.TestCase):
         self.assertEqual(packages[0]["advisory_id"], "GHSA-aaaa-bbbb-cccc")
         self.assertEqual(corrections[0]["reason"], "withdrawn-or-false-positive")
 
-        correction = {"id": "MAL-1", "aliases": ["GHSA-aaaa-bbbb-cccc"], "withdrawn": "2026-01-04", "affected": [{"package": {"ecosystem": "npm", "name": "example-bad"}}]}
-        corrected, ledger = ingest.merge(records + ingest.normalize_osv(correction, "https://example.test/correction"), "2026-09-26.1")
-        self.assertEqual(corrected, [])
-        self.assertEqual(len(ledger), 2)
+        # An advisory can be withdrawn after its affected packages are removed.
+        corrections = [
+            ingest.normalize_osv(dict(osv, withdrawn="2026-01-04"), "https://example.test/correction"),
+            ingest.normalize_osv({"id": "MAL-1", "withdrawn": "2026-01-04"}, "https://example.test/correction"),
+            ingest.normalize_github(dict(github, withdrawn_at="2026-01-04", vulnerabilities=[])),
+            ingest.normalize_osv({"id": "MAL-1", "database_specific": {"review_status": "false_positive"}, "affected": []}, "https://example.test/correction"),
+        ]
+        for correction in corrections:
+            with self.subTest(correction=correction):
+                corrected, ledger = ingest.merge(records + correction, "2026-09-26.1")
+                self.assertEqual(corrected, [])
+                self.assertCountEqual([item["aliases"] for item in ledger], [["GHSA-aaaa-bbbb-cccc", "MAL-1"], ["MAL-2"]])
 
     def test_osv_all_versions_and_benign_non_ecosystem_range(self):
         report = {"id": "MAL-3", "affected": [{"package": {"ecosystem": "PyPI", "name": "bad"}, "ranges": [{"type": "ECOSYSTEM", "events": [{"introduced": "0"}]}, {"type": "GIT", "events": [{"introduced": "deadbeef"}]}]}]}
@@ -50,9 +58,13 @@ class IngestionTests(unittest.TestCase):
             {"id": "C", "aliases": ["C", "D"], "ecosystem": "npm", "name": "bad", "affected": ["= 2"], "source_url": "https://c.test", "source": "osv", "published": "2026-01-01", "modified": "", "description": "bad", "withdrawn": False},
             {"id": "B", "aliases": ["B", "C"], "ecosystem": "npm", "name": "bad", "affected": ["= 3"], "source_url": "https://b.test", "source": "osv", "published": "2026-01-01", "modified": "", "description": "bad", "withdrawn": False},
         ]
+        records.append(dict(records[0], ecosystem="pip", affected=["= 4"]))
+        records.append(dict(records[1], name="other", affected=["= 5"]))
         packages, _ = ingest.merge(records, "2026-09-26.1")
-        self.assertEqual(len(packages), 1)
-        self.assertEqual(packages[0]["affected_versions"], ["= 1", "= 2", "= 3"])
+        self.assertEqual(
+            [(p["ecosystem"], p["name"], p["affected_versions"]) for p in packages],
+            [("npm", "bad", ["= 1", "= 2", "= 3"]), ("npm", "other", ["= 5"]), ("pip", "bad", ["= 4"])],
+        )
 
     def test_pagination_rejects_non_github_destination(self):
         self.assertEqual(ingest.next_link('<https://api.github.com/advisories?type=malware&after=x>; rel="next"'), "https://api.github.com/advisories?type=malware&after=x")

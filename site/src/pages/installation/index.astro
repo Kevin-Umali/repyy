@@ -1,4 +1,5 @@
 ---
+import DocsCommand from "../../components/DocsCommand.astro";
 import DocsLayout from "../../layouts/DocsLayout.astro";
 import { getGuide } from "../../data/guides";
 
@@ -39,10 +40,7 @@ const guide = getGuide("installation");
         >
           <h2>Install on macOS and Linux</h2>
           <h3>Homebrew</h3>
-          <div class="docs-command">
-            <div><span>Homebrew</span><button type="button" data-copy="brew install --cask Kevin-Umali/tap/repyy">Copy</button></div>
-            <code>brew install --cask Kevin-Umali/tap/repyy</code>
-          </div>
+          <DocsCommand label="Homebrew" command="brew install --cask Kevin-Umali/tap/repyy" />
           <h3>Linux packages and archives</h3>
           <p>
             Linux releases include <code>.deb</code>, <code>.rpm</code>, and <code>.apk</code> packages. Archives for desktop platforms are published on
@@ -50,10 +48,10 @@ const guide = getGuide("installation");
             it, and put <code>repyy</code> on your <code>PATH</code>.
           </p>
           <h3>Build with Go</h3>
-          <div class="docs-command">
-            <div><span>Go</span><button type="button" data-copy="go install github.com/Kevin-Umali/repyy/cmd/repyy@latest">Copy</button></div>
-            <code>go install github.com/Kevin-Umali/repyy/cmd/repyy@latest</code>
-          </div>
+          <p>
+            This installs a host-mode build. For <code>--sandbox docker</code>, use a release binary with the matching image digest embedded.
+          </p>
+          <DocsCommand label="Go" command="go install github.com/Kevin-Umali/repyy/cmd/repyy@latest" />
           <p>
             After a manual archive or Go install, check <code>command -v repyy</code>. If it returns nothing, add the executable directory to
             <code>PATH</code> and open a new terminal.
@@ -63,17 +61,8 @@ const guide = getGuide("installation");
         <section class="docs-section docs-searchable" id="windows" data-search="windows powershell scoop zip path localappdata repyy exe git">
           <h2>Install on Windows PowerShell</h2>
           <h3>Scoop</h3>
-          <div class="docs-command">
-            <div>
-              <span>Add the repyy bucket</span
-              ><button type="button" data-copy="scoop bucket add repyy https://github.com/Kevin-Umali/scoop-bucket">Copy</button>
-            </div>
-            <code>scoop bucket add repyy https://github.com/Kevin-Umali/scoop-bucket</code>
-          </div>
-          <div class="docs-command">
-            <div><span>Install repyy</span><button type="button" data-copy="scoop install repyy/repyy">Copy</button></div>
-            <code>scoop install repyy/repyy</code>
-          </div>
+          <DocsCommand label="Add the repyy bucket" command="scoop bucket add repyy https://github.com/Kevin-Umali/scoop-bucket" />
+          <DocsCommand label="Install repyy" command="scoop install repyy/repyy" />
           <p>
             Adding the Scoop bucket uses Git. That requirement belongs to Scoop setup; it is separate from the Git needed to scan an HTTPS remote in host mode.
           </p>
@@ -118,13 +107,7 @@ if (($userPath -split ';') -notcontains $bin) &#123;
           <p>
             Use a local path when you already have a checkout or downloaded folder. Run this from its parent directory, or replace it with an absolute path.
           </p>
-          <div class="docs-command">
-            <div>
-              <span>Scan and review in the terminal</span
-              ><button type="button" data-copy="repyy scan ./unfamiliar-repository --format tui">Copy</button>
-            </div>
-            <code>repyy scan ./unfamiliar-repository --format tui</code>
-          </div>
+          <DocsCommand label="Scan and review in the terminal" command="repyy scan ./unfamiliar-repository --format tui" />
           <p>
             To save an HTML report instead, use <code>--format html --output repyy-report.html</code>. Open it directly in a browser; its CSS and JavaScript are
             embedded, so viewing it makes no network requests. A source link may open a provider website.
@@ -144,17 +127,15 @@ if (($userPath -split ';') -notcontains $bin) &#123;
             Host mode makes a temporary shallow clone and removes it afterward. Git must be installed and available on <code>PATH</code>. HTTPS and SSH are
             available in host mode.
           </p>
-          <div class="docs-command">
-            <div>
-              <span>HTTPS remote</span
-              ><button type="button" data-copy="repyy scan https://github.com/org/repository --format html --output report.html">Copy</button>
-            </div>
-            <code>repyy scan https://github.com/org/repository --format html --output report.html</code>
-          </div>
+          <DocsCommand label="HTTPS remote" command="repyy scan https://github.com/org/repository --format html --output report.html" />
           <p>
-            For private HTTPS access, set <code>GITHUB_TOKEN</code>, <code>GITLAB_TOKEN</code>, or <code>BITBUCKET_TOKEN</code> in the scanner environment. Do
-            not put credentials in the URL. SSH uses the existing host SSH agent. Host mode passes tokens through Git's process environment. Docker retrieval
-            uses a temporary restricted-permission environment file; the analysis container receives no Git credentials. Deletion failures are reported.
+            For private HTTPS access, set <code>GITHUB_TOKEN</code> for <code>github.com</code>, <code>GITLAB_TOKEN</code> for <code>gitlab.com</code>,
+            or <code>BITBUCKET_TOKEN</code> for <code>bitbucket.org</code>. Keep credentials, query strings and fragments out of clone URLs.
+            For host SSH with an existing agent, use a clone address such as <code>git@github.com:org/repository.git</code>.
+          </p>
+          <p>
+            Host mode passes tokens through Git's process environment. Docker retrieval uses a temporary restricted-permission environment file.
+            The analysis container receives no Git credentials. Deletion failures are reported.
           </p>
           <div class="docs-note">
             <strong>Want a stronger boundary?</strong>

@@ -1,4 +1,5 @@
 import importlib.util
+import json
 import os
 from pathlib import Path
 import unittest
@@ -24,7 +25,14 @@ class AutomationTests(unittest.TestCase):
                        labels=[{"name": "autorelease: pending"}])
 
     def run_prepare(self, prs, ci="true", omit_cli=False):
-        files = [{"filename": name} for name in ("Makefile", "site/CHANGELOG.md", ".release-please-manifest.json", "cmd/repyy/main.go")]
+        config = Path(__file__).resolve().parents[1] / "release-please-config.json"
+        package = json.loads(config.read_text())["packages"]["."]
+        paths = (
+            ".release-please-manifest.json",
+            package["changelog-path"],
+            *package["extra-files"],
+        )
+        files = [{"filename": name} for name in paths]
         if omit_cli:
             files = [item for item in files if item["filename"] != "cmd/repyy/main.go"]
         with patch.dict(os.environ, GITHUB_REPOSITORY="owner/repo", VALIDATED_SHA=self.sha), patch.object(prepare, "api", side_effect=[prs, files]), patch.object(prepare.subprocess, "check_output", return_value=ci), patch.object(prepare.subprocess, "run") as dispatch:

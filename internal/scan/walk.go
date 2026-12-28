@@ -1,6 +1,7 @@
 package scan
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io"
@@ -34,7 +35,40 @@ func newWalkStep() *walkStep {
 }
 
 func (step *walkStep) add(f model.Finding) {
-	step.findings = append(step.findings, f)
+	// Content rules emit a finding per line in source order. Combine consecutive
+	// hits before queuing or caching them, leaving cross-rule and repository
+	// limits to Scan. Never reorder evidence or collapse a multi-location event.
+	n := len(step.findings)
+	if n == 0 || !consecutiveHits(&step.findings[n-1], &f) {
+		step.findings = append(step.findings, f)
+		return
+	}
+	last := &step.findings[n-1]
+	if len(last.Locations) < maxLocationsPerFinding {
+		last.Locations = append(last.Locations, f.Locations[0])
+	} else {
+		// A repeated archive name can reuse a location from an earlier
+		// group. In that case Scan must deduplicate before counting omissions.
+		if last.LocationsOmitted == 0 {
+			for i := range step.findings[:n-1] {
+				if step.findings[i].Path == f.Path && step.findings[i].RuleID == f.RuleID {
+					step.findings = append(step.findings, f)
+					return
+				}
+			}
+		}
+		last.LocationsOmitted++
+	}
+	last.Occurrences += f.Occurrences
+}
+
+func consecutiveHits(last, next *model.Finding) bool {
+	n := len(last.Locations)
+	return n > 0 && last.Occurrences >= n && len(next.Locations) == 1 &&
+		next.Occurrences > 0 && next.LocationsOmitted == 0 &&
+		len(last.ContributingRuleIDs) == 0 && len(next.ContributingRuleIDs) == 0 &&
+		last.Category == next.Category && last.Disposition == next.Disposition &&
+		last.Locations[n-1].StartLine < next.Locations[0].StartLine && keyForFinding(last) == keyForFinding(next)
 }
 
 func (step *walkStep) skip(reason string) {
@@ -203,13 +237,19 @@ func (s *Scanner) scanFile(ctx context.Context, confined *os.Root, rel string, i
 		step.skip(rel + " (file changed while scanning)")
 		return
 	}
-	data, err := io.ReadAll(io.LimitReader(file, s.opts.Limits.MaxFileBytes+1))
+	data, err := io.ReadAll(io.LimitReader(file, s.opts.Limits.fileReadLimit()))
 	file.Close()
 	if err != nil || int64(len(data)) > s.opts.Limits.MaxFileBytes || ctx.Err() != nil {
 		step.skip(rel + " (file read or size limit)")
 		return
 	}
 	step.coverage.BytesScanned += int64(len(data))
+	if filepath.Base(rel) == ".git" && bytes.HasPrefix(data, []byte("gitdir: ")) {
+		// Worktrees and submodules can point outside the confined repository.
+		// Inspect the pointer as text, without following it.
+		step.skip(rel + " (linked Git metadata directory)")
+		step.cache = nil
+	}
 	if looksText(data) {
 		switch strings.ToLower(filepath.Base(rel)) {
 		case "cargo.toml", "build.rs":

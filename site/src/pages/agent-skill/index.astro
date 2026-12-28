@@ -1,4 +1,5 @@
 ---
+import DocsCommand from "../../components/DocsCommand.astro";
 import DocsLayout from "../../layouts/DocsLayout.astro";
 import { getGuide } from "../../data/guides";
 
@@ -16,17 +17,11 @@ const guide = getGuide("agent-skill");
         <section class="docs-section docs-searchable" id="install" data-search="install skill npx skills add codex global interactive command">
           <h2>Install the skill</h2>
           <p>
-            Run one of these commands in your terminal. The interactive form lets the skills tool prompt you; the global form installs instructions for Codex
-            without prompts.
+            Run one of these commands in your terminal. The interactive form lets the skills tool prompt you. The global form passes
+            <code>-y</code> to the skills installer and targets Codex.
           </p>
-          <div class="docs-command">
-            <div><span>Interactive install</span><button type="button" data-copy="npx skills add Kevin-Umali/repyy --skill repyy">Copy</button></div>
-            <code>npx skills add Kevin-Umali/repyy --skill repyy</code>
-          </div>
-          <div class="docs-command">
-            <div><span>Codex, global</span><button type="button" data-copy="npx skills add Kevin-Umali/repyy --skill repyy -g -a codex -y">Copy</button></div>
-            <code>npx skills add Kevin-Umali/repyy --skill repyy -g -a codex -y</code>
-          </div>
+          <DocsCommand label="Interactive install" command="npx skills add Kevin-Umali/repyy --skill repyy" />
+          <DocsCommand label="Codex, global" command="npx skills add Kevin-Umali/repyy --skill repyy -g -a codex -y" />
           <div class="docs-note">
             <strong>Before you run it</strong>
             <p>
@@ -65,25 +60,14 @@ const guide = getGuide("agent-skill");
           <ol class="docs-list">
             <li>Use the target and goal already supplied; ask for missing inputs with the built-in question tool when available.</li>
             <li>Check the trusted installed scanner, intelligence snapshot age, and rule provenance offline; use limited manual review if the CLI is unavailable.</li>
-            <li>Scan every requested target together where possible and save bounded JSON.</li>
+            <li>Scan the requested targets together where possible. Split large batches if the saved JSON exceeds the 64 MiB input limit for <code>repyy report</code>.</li>
             <li>Render a local HTML report from that JSON without rescanning source.</li>
             <li>Validate important findings against surrounding source and trace suspicious inputs toward execution or data destinations.</li>
             <li>Report coverage, findings, locations, context, confidence, counterevidence and remediation without granting execution permission.</li>
             <li>Recommend a report, manual-review, or intelligence helper when useful, and continue without installing it if it is unavailable.</li>
           </ol>
-          <div class="docs-command">
-            <div>
-              <span>Recommended first pass</span><button type="button" data-copy="repyy scan --format json --output repyy.scan.json TARGET...">Copy</button>
-            </div>
-            <code>repyy scan --format json --output repyy.scan.json TARGET...</code>
-          </div>
-          <div class="docs-command">
-            <div>
-              <span>Reviewable offline report</span
-              ><button type="button" data-copy="repyy report repyy.scan.json --format html --output repyy.report.html">Copy</button>
-            </div>
-            <code>repyy report repyy.scan.json --format html --output repyy.report.html</code>
-          </div>
+          <DocsCommand label="Recommended first pass" command="repyy scan --format json --output repyy.scan.json TARGET..." />
+          <DocsCommand label="Reviewable offline report" command="repyy report repyy.scan.json --format html --output repyy.report.html" />
           <p>
             The agent should treat <code>SCAN INCOMPLETE</code> as unresolved and state that <code>NO FINDINGS</code> is not proof of safety. A manual review must not
             invent a scanner verdict. It should not
@@ -97,15 +81,16 @@ const guide = getGuide("agent-skill");
         >
           <h2>Connect repyy to any agent with MCP</h2>
           <p>
-            <code>repyy mcp</code> is a Model Context Protocol server over stdio. It gives the agent two read-only tools. <code>scan_repository</code> takes a
-            local directory or Git URL and returns the verdict, severity counts, coverage completeness, and the highest-severity findings as compact JSON.
-            <code>explain_rule</code> returns the catalog entry for a rule ID. Scan options after <code>repyy mcp</code>, such as <code>--fail-on</code>,
-            <code>--timeout</code>, <code>--config</code>, or <code>--sandbox=docker</code>, apply to every tool call.
+            <code>repyy mcp</code> is a Model Context Protocol server over stdio. Give <code>scan_repository</code> an absolute directory path or Git URL in
+            <code>target</code>. It returns the verdict, severity counts, coverage completeness, and the highest-severity findings as compact JSON.
+            <code>max_findings</code> defaults to 10 and accepts 0 through 50. Check <code>findings_omitted</code> before treating the list as complete.
           </p>
-          <div class="docs-command">
-            <div><span>Claude Code</span><button type="button" data-copy="claude mcp add --scope user repyy -- repyy mcp">Copy</button></div>
-            <code>claude mcp add --scope user repyy -- repyy mcp</code>
-          </div>
+          <p>
+            Server options such as <code>--timeout</code>, <code>--config</code>, and <code>--sandbox=docker</code> apply to scans. A call's
+            <code>fail_on</code> overrides the server's <code>--fail-on</code> threshold. Supply targets in tool calls and omit <code>--file</code>,
+            <code>--format</code>, and <code>--output</code>. The separate <code>explain_rule</code> tool looks up built-in rules and active indicators.
+          </p>
+          <DocsCommand label="Claude Code" command="claude mcp add --scope user repyy -- repyy mcp" />
           <p>Codex reads MCP servers from <code>~/.codex/config.toml</code>:</p>
           <pre class="docs-example" aria-label="Codex MCP configuration"><code>{`[mcp_servers.repyy]
 command = "repyy"
@@ -114,7 +99,7 @@ args = ["mcp"]`}</code></pre>
             Cursor (<code>.cursor/mcp.json</code> in a project or <code>~/.cursor/mcp.json</code>) and Gemini CLI (<code>.gemini/settings.json</code> or
             <code>~/.gemini/settings.json</code>) use the same <code>mcpServers</code> shape:
           </p>
-          <pre class="docs-example" aria-label="Cursor and Gemini CLI MCP configuration"><code>{`{
+          <pre class="docs-example" data-format="json" aria-label="Cursor and Gemini CLI MCP configuration"><code>{`{
   "mcpServers": {
     "repyy": { "command": "repyy", "args": ["mcp"] }
   }
@@ -131,27 +116,30 @@ args = ["mcp"]`}</code></pre>
         >
           <h2>Gate clones and installs with a hook</h2>
           <p>
-            MCP lets the agent ask for a scan. <code>repyy guard</code> makes the scan happen whether or not the agent asks. Run it from a harness's
-            pre-command hook. It reads the shell command the agent is about to run, scans the repository that command would touch, and exits <code>2</code>
-            with a short reason on stderr when the command should not run. Other commands return <code>0</code> at once without a scan.
+            Run <code>repyy guard</code> from a harness's pre-command hook. It checks recognized commands and exits <code>2</code> with a reason on stderr
+            to block a command. Exit <code>0</code> can mean there was no scan, for example for a global npm install. Use <code>--format json</code> to
+            inspect the targets checked.
           </p>
           <div class="docs-table compact" role="table" aria-label="Commands repyy guard checks">
-            <div role="row"><b role="rowheader">git clone, gh repo clone</b><span role="cell">Scans the Git URL before the clone happens.</span></div>
             <div role="row">
-              <b role="rowheader">npm, pnpm, yarn, bun install</b><span role="cell">Scans the project directory before lifecycle scripts run.</span>
+              <b role="rowheader">git clone, gh repo clone</b><span role="cell">Scans the remote's default branch. A clone specifying <code>-b</code>,
+                <code>--branch</code> or <code>--revision</code> is unverifiable and blocks by default.</span>
             </div>
             <div role="row">
-              <b role="rowheader">pip install . / -e / -r</b><span role="cell">Scans the local project, or the working directory for -r.</span>
+              <b role="rowheader">npm, pnpm, yarn, bun install</b><span role="cell">Scans the local project before lifecycle scripts run. This does not inspect packages that have yet to download.</span>
+            </div>
+            <div role="row">
+              <b role="rowheader">pip install . / -e / -r</b><span role="cell">Scans local project paths. With <code>-r</code>, it also scans the working directory.</span>
             </div>
             <div role="row"><b role="rowheader">code, cursor DIR</b><span role="cell">Scans the folder before an editor opens it as a workspace.</span></div>
-            <div role="row"><b role="rowheader">docker compose up</b><span role="cell">Scans the compose project before containers are built.</span></div>
+            <div role="row"><b role="rowheader">docker compose up, run, build</b><span role="cell">Scans each <code>-f</code> file’s directory and any explicit project directory, defaulting to the working directory. It cannot verify a file read from stdin.</span></div>
           </div>
           <p>
             In Claude Code, add a <code>PreToolUse</code> hook to <code>.claude/settings.json</code> or <code>~/.claude/settings.json</code>. Claude Code
-            sends the command as JSON on stdin and shows the agent the stderr reason when the hook exits <code>2</code>. repyy guard stops its scan after two
-            minutes and blocks the command. Set the hook timeout longer than that, because Claude Code lets a command through when it has to kill the hook.
+            sends the command as JSON on stdin and shows the agent the stderr reason when the hook exits <code>2</code>. The guard's default
+            <code>--timeout</code> is two minutes for the whole scan, including commands with multiple targets. Set a longer hook timeout so the guard can return its decision.
           </p>
-          <pre class="docs-example" aria-label="Claude Code PreToolUse hook"><code>{`{
+          <pre class="docs-example" data-format="json" aria-label="Claude Code PreToolUse hook"><code>{`{
   "hooks": {
     "PreToolUse": [
       {
@@ -166,16 +154,16 @@ args = ["mcp"]`}</code></pre>
             <code>2</code>. Both let the command run when a hook times out. Codex waits 600 seconds by default. Gemini CLI waits 60 seconds, so set its
             timeout explicitly. Codex runs a project or user hook only after you trust it with <code>/hooks</code>.
           </p>
-          <pre class="docs-example" aria-label="Codex hooks.json"><code>{`// ~/.codex/hooks.json or .codex/hooks.json
-{
+          <p>Add the Codex hook to <code>~/.codex/hooks.json</code> or <code>.codex/hooks.json</code>.</p>
+          <pre class="docs-example" data-format="json" aria-label="Codex hooks.json"><code>{`{
   "hooks": {
     "PreToolUse": [
       { "matcher": "Bash", "hooks": [{ "type": "command", "command": "repyy guard", "timeout": 180 }] }
     ]
   }
 }`}</code></pre>
-          <pre class="docs-example" aria-label="Gemini CLI settings.json"><code>{`// Gemini CLI settings.json (timeout in milliseconds)
-{
+          <p>Gemini CLI uses milliseconds for the timeout in <code>settings.json</code>.</p>
+          <pre class="docs-example" data-format="json" aria-label="Gemini CLI settings.json"><code>{`{
   "hooks": {
     "BeforeTool": [
       { "matcher": "run_shell_command", "hooks": [{ "type": "command", "command": "repyy guard", "timeout": 180000 }] }
@@ -187,17 +175,15 @@ args = ["mcp"]`}</code></pre>
             <code>--</code>, or as hook JSON on stdin. repyy reads <code>tool_input.command</code> or a top-level <code>command</code> field, and
             <code>cwd</code> when present. Add <code>--format json</code> to also print the decision as JSON on stdout.
           </p>
-          <div class="docs-command">
-            <div>
-              <span>Generic pre-command hook</span><button type="button" data-copy='repyy guard --cwd "$PWD" --command "$COMMAND"'>Copy</button>
-            </div>
-            <code>repyy guard --cwd "$PWD" --command "$COMMAND"</code>
-          </div>
+          <DocsCommand label="Generic pre-command hook" command='repyy guard --cwd "$PWD" --command "$COMMAND"' />
           <p>
-            <code>--fail-on</code> sets the blocking severity (default <code>high</code>), as with <code>repyy scan</code>. The guard fails closed: an
-            incomplete scan, a clone URL repyy cannot fetch, unreadable hook input, and a misconfigured guard all block. <code>--allow-incomplete</code> lets those commands through. The guard sees only the command text. It
-            does not expand shell variables, and it cannot stop a program that clones or installs on its own. A remote repository is fetched twice, once into
-            a private temporary checkout for the scan and again by the agent's own command.
+            <code>--fail-on</code> sets the blocking severity (default <code>high</code>). By default, an incomplete scan or an unverifiable target
+            also blocks the command. <code>--allow-incomplete</code> waives those two checks. Findings at the threshold or higher, unreadable hook input,
+            invalid guard options, and a guard timeout still block the command.
+          </p>
+          <p>
+            The guard checks recognized commands without expanding shell variables. It cannot stop a program that clones or installs on its own.
+            When the guard allows a remote clone, the agent fetches the repository again after the scan. The two checkouts can differ if the remote changes.
           </p>
         </section>
         <section class="docs-section docs-searchable" id="docker" data-search="docker sandbox digest signed image remote https ssh keep workdir isolation">
@@ -206,13 +192,7 @@ args = ["mcp"]`}</code></pre>
             The skill includes an opt-in Docker path for local folders and HTTPS remotes. Prepare Docker and the exact signed, digest-pinned image for the
             installed repyy release before asking the agent to scan.
           </p>
-          <div class="docs-command">
-            <div>
-              <span>Docker scan</span
-              ><button type="button" data-copy="repyy scan TARGET --sandbox=docker --format html --output repyy.report.html">Copy</button>
-            </div>
-            <code>repyy scan TARGET --sandbox=docker --format html --output repyy.report.html</code>
-          </div>
+          <DocsCommand label="Docker scan" command="repyy scan TARGET --sandbox=docker --format html --output repyy.report.html" />
           <p>
             Docker rejects SSH URLs and <code>--keep-workdir</code>. Missing Docker or a missing release-matched image is a preflight error; the skill must
             never accept a silent host fallback. Read the <a href="../isolation/">isolation guide</a> for Docker setup and image verification.
@@ -231,7 +211,7 @@ args = ["mcp"]`}</code></pre>
             </div>
             <div role="row">
               <b role="rowheader">Network</b
-              ><span role="cell">Local scans need no network. Remote host scans use Git; Docker separates HTTPS fetch from network-disabled analysis.</span>
+              ><span role="cell">Local scans are offline by default. On the host, <code>--registry-check</code> sends npm and PyPI package names to public registries, including in guard and MCP scans. Docker separates HTTPS fetch from network-disabled analysis.</span>
             </div>
             <div role="row">
               <b role="rowheader">Reports</b

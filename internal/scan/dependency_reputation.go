@@ -79,15 +79,18 @@ func (l *dependencyLedger) observe(path, ownName string, dependencies []manifest
 	}
 }
 
-func (l *dependencyLedger) external() map[registry.Package][]dependencyDeclaration {
-	declared := make(map[registry.Package][]dependencyDeclaration, len(l.declared))
-	for pkg, declarations := range l.declared {
+func (l *dependencyLedger) external() []registry.Package {
+	var packages []registry.Package
+	for pkg := range l.declared {
 		if pkg.Ecosystem == registry.NPM && l.local[pkg.Name] {
 			continue
 		}
-		declared[pkg] = declarations
+		if packages == nil {
+			packages = make([]registry.Package, 0, len(l.declared))
+		}
+		packages = append(packages, pkg)
 	}
-	return declared
+	return packages
 }
 
 // npmPackageName returns the name a package.json defines, or "" for other files.
@@ -125,13 +128,9 @@ func (s *Scanner) reportDependencyReputation(ctx context.Context, ledger *depend
 	if ledger == nil {
 		return
 	}
-	declared := ledger.external()
-	if len(declared) == 0 {
+	packages := ledger.external()
+	if len(packages) == 0 {
 		return
-	}
-	packages := make([]registry.Package, 0, len(declared))
-	for pkg := range declared {
-		packages = append(packages, pkg)
 	}
 	sort.Slice(packages, func(i, j int) bool {
 		if packages[i].Ecosystem != packages[j].Ecosystem {
@@ -166,32 +165,32 @@ func (s *Scanner) reportDependencyReputation(ctx context.Context, ledger *depend
 	wg.Wait()
 
 	now := time.Now().UTC()
-	var failed []string
+	var failed int
+	var shown []string
 	for i, pkg := range packages {
 		outcome := outcomes[i]
 		if outcome.err != nil {
-			failed = append(failed, string(pkg.Ecosystem)+" "+pkg.Name+" ("+outcome.err.Error()+")")
+			failed++
+			if len(shown) < maxRegistryWarnings {
+				shown = append(shown, string(pkg.Ecosystem)+" "+pkg.Name+" ("+outcome.err.Error()+")")
+			}
 			continue
 		}
 		signal, ok := assessReputation(outcome.record, now)
 		if !ok {
 			continue
 		}
-		for _, declaration := range declared[pkg] {
+		for _, declaration := range ledger.declared[pkg] {
 			f := s.finding(signal.ruleID, "dependency-reputation", signal.severity, signal.confidence, declaration.path, declaration.line, signal.message, declaration.name+" "+safeEvidence([]byte(declaration.version)), signal.remediation)
 			f.Context = signal.context
 			add(f)
 		}
 	}
-	if len(failed) > 0 {
+	if failed > 0 {
 		coverage.Complete = false
-		shown := failed
-		if len(shown) > maxRegistryWarnings {
-			shown = shown[:maxRegistryWarnings]
-		}
-		warning := fmt.Sprintf("registry check failed for %d of %d packages: %s", len(failed), len(packages), strings.Join(shown, "; "))
-		if len(failed) > len(shown) {
-			warning += fmt.Sprintf("; and %d more", len(failed)-len(shown))
+		warning := fmt.Sprintf("registry check failed for %d of %d packages: %s", failed, len(packages), strings.Join(shown, "; "))
+		if failed > len(shown) {
+			warning += fmt.Sprintf("; and %d more", failed-len(shown))
 		}
 		coverage.Warnings = append(coverage.Warnings, warning)
 	}

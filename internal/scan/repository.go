@@ -5,6 +5,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/Kevin-Umali/repyy/internal/model"
@@ -100,7 +101,7 @@ func (s *Scanner) scanGitMetadata(ctx context.Context, root, gitRel string, file
 			coverage.Skipped = append(coverage.Skipped, path+" (Git metadata changed while scanning)")
 			return
 		}
-		data, err := io.ReadAll(io.LimitReader(file, s.opts.Limits.MaxFileBytes+1))
+		data, err := io.ReadAll(io.LimitReader(file, s.opts.Limits.fileReadLimit()))
 		if err != nil || int64(len(data)) > s.opts.Limits.MaxFileBytes || ctx.Err() != nil {
 			coverage.Complete = false
 			coverage.Skipped = append(coverage.Skipped, path+" (Git metadata read or size limit)")
@@ -131,20 +132,32 @@ func (s *Scanner) scanGitMetadata(ctx context.Context, root, gitRel string, file
 		coverage.Skipped = append(coverage.Skipped, hooksPath+" (unreadable or non-directory hooks)")
 		return
 	}
-	hooksDir, err := confined.Open(hooksPath)
+	hooksDir, err := openConfinedNonblocking(confined, hooksPath)
 	if err != nil {
 		coverage.Complete = false
 		coverage.Skipped = append(coverage.Skipped, hooksPath+" (cannot open hooks)")
 		return
 	}
 	defer hooksDir.Close()
+	if opened, err := hooksDir.Stat(); err != nil || !opened.IsDir() || !os.SameFile(info, opened) {
+		coverage.Complete = false
+		coverage.Skipped = append(coverage.Skipped, hooksPath+" (Git metadata changed while scanning)")
+		return
+	}
 	hooks, err := hooksDir.ReadDir(-1)
 	if err != nil {
 		coverage.Complete = false
 		coverage.Skipped = append(coverage.Skipped, hooksPath+" (cannot list hooks)")
 		return
 	}
+	// File.ReadDir returns filesystem order. Match WalkDir when the file
+	// budget allows only a prefix of the hooks to be inspected.
+	slices.SortFunc(hooks, func(a, b os.DirEntry) int { return strings.Compare(a.Name(), b.Name()) })
 	for _, hook := range hooks {
+		if ctx.Err() != nil {
+			coverage.Complete = false
+			return
+		}
 		if strings.HasSuffix(strings.ToLower(hook.Name()), ".sample") {
 			continue
 		}

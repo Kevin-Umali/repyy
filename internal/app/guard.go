@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/Kevin-Umali/repyy/internal/redact"
 )
 
 const (
@@ -53,7 +55,11 @@ type guardArgs struct {
 	scan            scanArgs
 }
 
-var errGuardMisconfigured = errors.New("repyy guard misconfigured")
+var (
+	errGuardMisconfigured = errors.New("repyy guard misconfigured")
+	errNoHookCommand      = errors.New("hook input has no command to check")
+	errHookCommandType    = errors.New("hook command must be a string or an array of strings")
+)
 
 func parseGuardArgs(args []string) (guardArgs, error) {
 	g := guardArgs{format: "text"}
@@ -61,6 +67,12 @@ func parseGuardArgs(args []string) (guardArgs, error) {
 	for i := 0; i < len(args); i++ {
 		a := args[i]
 		if a == "--" {
+			if g.commandSet {
+				return g, errors.New("provide a command with either --command or --")
+			}
+			if i+1 == len(args) || strings.TrimSpace(args[i+1]) == "" {
+				return g, errors.New("no command after --")
+			}
 			g.command, g.commandSet = shellJoin(args[i+1:]), true
 			break
 		}
@@ -76,6 +88,9 @@ func parseGuardArgs(args []string) (guardArgs, error) {
 			}
 			switch name {
 			case "--command":
+				if strings.TrimSpace(value) == "" {
+					return g, errors.New("no command provided with --command")
+				}
 				g.command, g.commandSet = value, true
 			case "--cwd":
 				g.cwd = value
@@ -91,7 +106,7 @@ func parseGuardArgs(args []string) (guardArgs, error) {
 				}
 				g.allowIncomplete = allow
 			}
-		case "--output", "--file":
+		case "--output", "--file", "-output", "-file", "-format":
 			return g, fmt.Errorf("%s is not supported by repyy guard", name)
 		default:
 			scanFlags = append(scanFlags, a)
@@ -142,12 +157,12 @@ func runGuard(args []string, stdin io.Reader, stdout, stderr io.Writer, version 
 
 func failClosedReason(err error) string {
 	if errors.Is(err, errGuardMisconfigured) {
-		return err.Error() + "\nFix the repyy guard hook configuration; it blocks every command it cannot check."
+		return redact.Text(err.Error()) + "\nFix the repyy guard hook configuration; it blocks every command it cannot check."
 	}
 	if errors.Is(err, context.DeadlineExceeded) {
 		return "repyy guard blocked this command: the scan did not finish within --timeout. Review the target with `repyy scan` and ask the user before running this command."
 	}
-	return "repyy guard blocked this command because it could not check it: " + err.Error()
+	return "repyy guard blocked this command because it could not check it: " + redact.Text(err.Error())
 }
 
 func guard(decision *guardDecision, g guardArgs, stdin io.Reader, version string) error {
@@ -204,6 +219,7 @@ func evaluateGuard(decision *guardDecision, targets []gateTarget, g guardArgs, v
 	var reasons []string
 	for _, target := range targets {
 		result := guardResult{gateTarget: target}
+		result.Target = redact.Text(displayTarget(target.Target))
 		if target.Unverifiable != "" {
 			result.Blocking = !g.allowIncomplete
 		} else {
@@ -226,7 +242,7 @@ func evaluateGuard(decision *guardDecision, targets []gateTarget, g guardArgs, v
 }
 
 func guardReason(r guardResult) string {
-	line := fmt.Sprintf("- %s %s: ", r.Trigger, displayTarget(r.Target))
+	line := fmt.Sprintf("- %s %s: ", r.Trigger, r.Target)
 	if r.Unverifiable != "" {
 		return line + "cannot verify (" + r.Unverifiable + ")"
 	}
@@ -286,16 +302,30 @@ func (p hookPayload) command() (string, error) {
 		}
 		var text string
 		if json.Unmarshal(raw, &text) == nil {
+			if strings.TrimSpace(text) == "" {
+				return "", errNoHookCommand
+			}
 			return text, nil
 		}
-		var argv []string
-		if json.Unmarshal(raw, &argv) == nil {
-			return shellJoin(argv), nil
+		// Decoding directly into []string silently turns a JSON null into "".
+		var values []*string
+		if json.Unmarshal(raw, &values) != nil {
+			return "", errHookCommandType
 		}
-		return "", errors.New("hook command must be a string or an array of strings")
+		argv := make([]string, len(values))
+		for i, value := range values {
+			if value == nil {
+				return "", errHookCommandType
+			}
+			argv[i] = *value
+		}
+		if len(argv) == 0 || strings.TrimSpace(argv[0]) == "" {
+			return "", errNoHookCommand
+		}
+		return shellJoin(argv), nil
 	}
 	if p.ToolName == "" || shellTools[strings.ToLower(p.ToolName)] {
-		return "", errors.New("hook input has no command to check")
+		return "", errNoHookCommand
 	}
 	return "", nil
 }

@@ -266,6 +266,26 @@ func TestLiteralDecoderCancellationAndEmergencyDeadline(t *testing.T) {
 	}
 }
 
+func TestDecodedIndicatorsRetainOriginalCaseAndUnicode(t *testing.T) {
+	t.Parallel()
+	rule := Rule{ID: "CRED-TEST", Category: "custom", Description: "sample marker", Pattern: `(?i:snow\s+kite)|LABEL`, Severity: model.SeverityHigh, Confidence: model.ConfidenceHigh}
+	if err := rule.Compile(); err != nil {
+		t.Fatal(err)
+	}
+	source := []byte(`const first = '\x6cabel';
+const second = '\u017fnow\n\u212Aite';
+const third = '\x4cABEL';`)
+	coverage := model.Coverage{Complete: true}
+	var findings []model.Finding
+	New(Options{Rules: []Rule{rule}}).scanJSDecoded(t.Context(), "source.js", source, func(f model.Finding) {
+		findings = append(findings, f)
+	}, &coverage)
+	if !coverage.Complete || len(findings) != 2 || findings[0].Line != 2 || findings[0].Evidence != "ſnow\nKite" ||
+		findings[1].Line != 3 || findings[1].Evidence != "LABEL" {
+		t.Fatalf("unexpected decoded match or evidence: coverage=%+v findings=%+v", coverage, findings)
+	}
+}
+
 func TestLiteralDecoderParseLimitKeepsFinding(t *testing.T) {
 	t.Parallel()
 	source := []byte(`const marker = '\x2essh\x2fid_rsa'; const table = ['value'];` + strings.Repeat("a=b;\n", jsDecodeMaxValues+1))

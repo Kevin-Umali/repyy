@@ -9,6 +9,7 @@ import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+KINDS = ("risky", "control")
 
 
 def materialize(root, files):
@@ -25,18 +26,28 @@ def materialize(root, files):
         path.chmod(0o600)
 
 
-def run(binary, root):
+def run(binary, root, cases):
+    targets = []
+    for index, case in enumerate(cases):
+        for kind in KINDS:
+            directory = root / str(index) / kind
+            materialize(directory, case[kind])
+            targets.append(str(directory))
     result = subprocess.run(
-        [binary, "scan", str(root), "--format", "json", "--progress", "quiet"],
+        [binary, "scan", *targets, "--format", "json", "--progress", "quiet"],
         check=False,
         capture_output=True,
         text=True,
         timeout=60,
-        env={**os.environ, "REPYY_CACHE_DIR": str(root.parent / "intelligence-cache")},
+        env={**os.environ, "REPYY_CACHE_DIR": str(root / "intelligence-cache")},
     )
     if result.returncode not in (0, 1, 2):
         raise RuntimeError(result.stderr)
     report = json.loads(result.stdout)
+    by_target = {row["target"]: row for row in report["results"]}
+    if len(report["results"]) != len(targets) or set(by_target) != set(targets):
+        raise RuntimeError("scan report does not match the requested demo targets")
+    report["results"] = [by_target[target] for target in targets]
     return report, result.returncode
 
 
@@ -55,47 +66,50 @@ def main():
     destination.mkdir(parents=True, exist_ok=True)
     corpus = json.loads((ROOT / "demo/cases.json").read_text())
     rows = []
-    sample = None
     with tempfile.TemporaryDirectory(prefix="repyy-benchmark-") as temp:
-        for case in corpus["cases"]:
-            row = {
-                "id": case["id"],
-                "expected_rules": case["expected_rules"],
-                "known_missing": case["known_missing"],
-            }
-            for kind in ("risky", "control"):
-                directory = Path(temp) / case["id"] / kind
-                materialize(directory, case[kind])
-                report, code = run(binary, directory)
-                result = report["results"][0]
-                result["findings"] = result["findings"] or []
-                # Local temporary paths are not useful in the public artifact.
-                result["target"] = f"demo/{case['id']}/{kind}"
-                result.pop("resolved", None)
-                result["duration_ns"] = 0
-                found = sorted({f["rule_id"] for f in result["findings"]})
-                row[kind] = {
-                    "rules": found,
-                    "complete": result["coverage"]["complete"],
-                    "exit_code": code,
-                    "high_findings": sorted(
-                        {
-                            f["rule_id"]
-                            for f in result["findings"]
-                            if f["severity"] in ("high", "critical")
-                        }
-                    ),
-                    "skipped": result["coverage"].get("skipped", []),
-                    "warnings": result["coverage"].get("warnings", []),
+        sample, batch_code = run(binary, Path(temp), corpus["cases"])
+    results = iter(sample["results"])
+    for case in corpus["cases"]:
+        row = {
+            "id": case["id"],
+            "expected_rules": case["expected_rules"],
+            "known_missing": case["known_missing"],
+        }
+        for kind in KINDS:
+            result = next(results)
+            result["findings"] = result["findings"] or []
+            # Local temporary paths are not useful in the public artifact.
+            result["target"] = f"demo/{case['id']}/{kind}"
+            result.pop("resolved", None)
+            result["duration_ns"] = 0
+            found = sorted({f["rule_id"] for f in result["findings"]})
+            high = sorted(
+                {
+                    f["rule_id"]
+                    for f in result["findings"]
+                    if f["severity"] in ("high", "critical")
                 }
-                if sample is None:
-                    sample = report
-                    sample["results"] = []
-                sample["results"].append(result)
-            row["missing"] = sorted(
-                set(case["expected_rules"]) - set(row["risky"]["rules"])
             )
-            rows.append(row)
+            # Mirror exitCodeForResults for a single target at the default threshold.
+            incomplete = (
+                not result["coverage"]["complete"]
+                or result.get("error")
+                or result.get("verdict") == "SCAN INCOMPLETE"
+            )
+            row[kind] = {
+                "rules": found,
+                "complete": result["coverage"]["complete"],
+                "exit_code": 2 if incomplete else int(bool(high)),
+                "high_findings": high,
+                "skipped": result["coverage"].get("skipped", []),
+                "warnings": result["coverage"].get("warnings", []),
+            }
+        row["missing"] = sorted(
+            set(case["expected_rules"]) - set(row["risky"]["rules"])
+        )
+        rows.append(row)
+    if max(r[k]["exit_code"] for r in rows for k in KINDS) != batch_code:
+        raise RuntimeError("scan exit code does not match the reported findings")
     summary = {
         "benchmark_version": corpus["benchmark_version"],
         "tool_version": sample["tool_version"],
@@ -106,12 +120,8 @@ def main():
         "risky_total": len(rows),
         "controls_high_flagged": sum(bool(r["control"]["high_findings"]) for r in rows),
         "controls_total": len(rows),
-        "incomplete_scans": sum(
-            not r[k]["complete"] for r in rows for k in ("risky", "control")
-        ),
-        "unsupported_fixtures": sum(
-            bool(r[k]["skipped"]) for r in rows for k in ("risky", "control")
-        ),
+        "incomplete_scans": sum(not r[k]["complete"] for r in rows for k in KINDS),
+        "unsupported_fixtures": sum(bool(r[k]["skipped"]) for r in rows for k in KINDS),
         "cases": rows,
     }
     (destination / "results.json").write_text(json.dumps(summary, indent=2) + "\n")
@@ -157,7 +167,7 @@ def main():
     if args.check and any(
         r["missing"] != r["known_missing"]
         or r["control"]["high_findings"]
-        or not all(r[k]["complete"] for k in ("risky", "control"))
+        or not all(r[k]["complete"] for k in KINDS)
         for r in rows
     ):
         raise SystemExit(

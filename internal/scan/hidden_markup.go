@@ -131,8 +131,8 @@ func (p *hiddenParser) start(tag string, attrs map[string]string, self bool) {
 			}
 		}
 	}
-	for k, v := range parseStyle(attrs["style"]) {
-		props[k] = v
+	if style := attrs["style"]; style != "" {
+		parseStyle(style, props)
 	}
 	if !st.inSVG {
 		if _, ok := attrs["hidden"]; ok && st.hard == "" && (props["display"].value == "" || displayValue(props["display"].value) == displayNone) {
@@ -346,8 +346,7 @@ type decl struct {
 	important bool
 }
 
-func parseStyle(style string) map[string]decl {
-	result := map[string]decl{}
+func parseStyle(style string, result map[string]decl) {
 	set := func(k, v string, important bool) {
 		if old, ok := result[k]; !ok || important || !old.important {
 			result[k] = decl{v, important}
@@ -433,7 +432,6 @@ func parseStyle(style string) map[string]decl {
 		part.WriteByte(c)
 	}
 	consume()
-	return result
 }
 
 func parseOpacity(v string) opacityState {
@@ -462,13 +460,20 @@ func samePaint(a, b paint) bool {
 	}
 	return true
 }
+
+var namedColors = map[string]string{
+	"black": "000000", "white": "ffffff", "red": "ff0000", "green": "008000", "blue": "0000ff",
+	"yellow": "ffff00", "gray": "808080", "grey": "808080", "silver": "c0c0c0", "maroon": "800000",
+	"purple": "800080", "fuchsia": "ff00ff", "lime": "00ff00", "olive": "808000", "navy": "000080",
+	"teal": "008080", "aqua": "00ffff",
+}
+
 func parsePaint(v string) paint {
 	v = strings.ToLower(strings.TrimSpace(v))
 	if v == "transparent" || v == "none" {
 		return paint{kind: paintTransparent}
 	}
-	names := map[string]string{"black": "000000", "white": "ffffff", "red": "ff0000", "green": "008000", "blue": "0000ff", "yellow": "ffff00", "gray": "808080", "grey": "808080", "silver": "c0c0c0", "maroon": "800000", "purple": "800080", "fuchsia": "ff00ff", "lime": "00ff00", "olive": "808000", "navy": "000080", "teal": "008080", "aqua": "00ffff"}
-	if x, ok := names[v]; ok {
+	if x, ok := namedColors[v]; ok {
 		v = "#" + x
 	}
 	if strings.HasPrefix(v, "#") {
@@ -507,7 +512,6 @@ func (p *hiddenParser) parseHTML(data []byte) {
 	for p.step() {
 		typ := z.Next()
 		raw := z.Raw()
-		rawText := string(raw)
 		start := line
 		line += bytes.Count(raw, []byte{'\n'})
 		end := line
@@ -533,6 +537,7 @@ func (p *hiddenParser) parseHTML(data []byte) {
 		case html.EndTagToken:
 			p.end(z.Token().Data)
 		case html.TextToken:
+			rawText := string(raw)
 			p.text(string(z.Text()), rawText, start, end)
 		}
 		if p.status != "" {
@@ -565,7 +570,7 @@ func (p *hiddenParser) parseXML(data []byte) {
 		if end < start {
 			end = start
 		}
-		raw := string(data[offset:next])
+		raw := data[offset:next]
 		offset = next
 		if err == io.EOF {
 			if !root || len(p.stack) != 1 {
@@ -604,7 +609,7 @@ func (p *hiddenParser) parseXML(data []byte) {
 				closed = true
 			}
 		case xml.CharData:
-			p.text(string(t), raw, start, end)
+			p.text(string(t), string(raw), start, end)
 		}
 		if p.status != "" {
 			return

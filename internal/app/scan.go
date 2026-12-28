@@ -9,6 +9,7 @@ import (
 	"github.com/Kevin-Umali/repyy/internal/config"
 	"github.com/Kevin-Umali/repyy/internal/intel"
 	"github.com/Kevin-Umali/repyy/internal/model"
+	"github.com/Kevin-Umali/repyy/internal/redact"
 	"github.com/Kevin-Umali/repyy/internal/registry"
 	"github.com/Kevin-Umali/repyy/internal/sandbox"
 	"github.com/Kevin-Umali/repyy/internal/scan"
@@ -42,7 +43,7 @@ func runScan(args []string, stdout, stderr io.Writer, version string) (int, erro
 	if len(opts.targets) == 0 && !prompt {
 		return 3, errors.New("provide at least one target or --file")
 	}
-	presentation, err := presentationOptions(opts.detail, opts.minSeverity, opts.minConfidence, opts.groupBy, opts.color, stdout)
+	presentation, err := presentationOptions(opts.detail, opts.minSeverity, opts.minConfidence, opts.groupBy, opts.color, opts.output, stdout)
 	if err != nil {
 		return 3, err
 	}
@@ -74,7 +75,7 @@ func runScan(args []string, stdout, stderr io.Writer, version string) (int, erro
 			return scanErrorCode(err), err
 		}
 		if err := writeReportOutput(stdout, opts.output, opts.format, report, presentation); err != nil {
-			return 3, err
+			return 2, err
 		}
 	}
 	threshold, _ := parseSeverity(opts.failOn)
@@ -163,19 +164,17 @@ func executeScan(ctx context.Context, opts scanArgs, version string, progress *s
 			}
 		}
 	}
-	store, err := intel.NewDefaultStore()
-	if err != nil {
-		return model.Report{}, "", commandError{2, err}
-	}
-	intelligence, intelStatus := store.LoadActive(time.Now().UTC())
-	opts.intelligence = intelligence
+	now := time.Now().UTC()
+	var intelStatus intel.Status
 	if opts.sandbox == "docker" {
-		// The release image has no host cache mount and scans with its embedded
-		// verified snapshot. Keep the host-rendered report metadata in sync.
-		builtin := intel.BuiltinSnapshot()
-		intelStatus.SnapshotVersion = builtin.SnapshotVersion
-		intelStatus.SnapshotDate = builtin.SnapshotDate
-		intelStatus.Source = "embedded"
+		// The worker always uses its embedded snapshot, independent of the host cache.
+		intelStatus = intel.Status{SnapshotVersion: intel.SnapshotVersion, SnapshotDate: intel.SnapshotDate, Source: "embedded", Stale: intel.Stale(now)}
+	} else {
+		store, err := intel.NewDefaultStore()
+		if err != nil {
+			return model.Report{}, "", commandError{2, err}
+		}
+		opts.intelligence, intelStatus = store.LoadActive(now)
 	}
 
 	report := model.Report{
@@ -192,10 +191,10 @@ func executeScan(ctx context.Context, opts scanArgs, version string, progress *s
 		GeneratedAt: time.Now().UTC(),
 		Results:     make([]model.RepoResult, len(opts.targets)),
 	}
-	if progress != nil && intelStatus.Warning != "" {
-		fmt.Fprintln(progress.w, "repyy:", intelStatus.Warning)
+	notice := redact.Text(intelStatus.Warning)
+	if progress != nil && notice != "" {
+		fmt.Fprintln(progress.w, "repyy:", notice)
 	}
-	notice := intelStatus.Warning
 	if notice == "" && intelStatus.Stale {
 		notice = "Intelligence snapshot is stale; run 'repyy intel update' to refresh it."
 	}
@@ -355,8 +354,16 @@ func finishCheckout(result *model.RepoResult, cleanup func() error) {
 }
 
 func displayTarget(target string) string {
+	if strings.HasPrefix(target, "git@") {
+		if i := strings.IndexAny(target, "?#"); i >= 0 {
+			return target[:i]
+		}
+	}
 	u, err := url.Parse(target)
 	if err != nil || u.Scheme == "" || u.Host == "" {
+		if strings.Contains(target, "://") {
+			return "[REDACTED]"
+		}
 		return target
 	}
 	if u.User != nil {

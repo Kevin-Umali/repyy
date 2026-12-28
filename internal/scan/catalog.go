@@ -1,6 +1,7 @@
 package scan
 
 import (
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -140,10 +141,6 @@ func BuiltinRuleCatalog() []RuleInfo {
 }
 
 func infoFromRule(rule Rule) RuleInfo {
-	allow := true
-	if rule.AllowContextDowngrade != nil {
-		allow = *rule.AllowContextDowngrade
-	}
 	paths := append([]string(nil), rule.Globs...)
 	if len(paths) == 0 {
 		paths = []string{"**"}
@@ -153,7 +150,7 @@ func infoFromRule(rule Rule) RuleInfo {
 		Confidence: rule.Confidence, Disposition: rule.Disposition,
 		Description: rule.Description, Rationale: rule.Rationale,
 		LegitimateUse: rule.LegitimateUse, Remediation: rule.Remediation,
-		MatchScope: rule.MatchScope, ApplicablePaths: paths, AllowContextDowngrade: allow,
+		MatchScope: rule.MatchScope, ApplicablePaths: paths, AllowContextDowngrade: rule.allowsContextDowngrade(),
 	}
 }
 
@@ -305,14 +302,15 @@ func structuredApplicablePaths(id string) []string {
 		return []string{"*.vsix"}
 	case id == "IDE-008" || id == "IDE-009":
 		return []string{"*.vsix package entries"}
-	case id == "FONT-002" || id == "FONT-003":
-		return []string{"*.ttf", "*.otf", "*.ttc", "*.woff", "*.woff2"}
-	case id == "FONT-004" || id == "FONT-005":
+	case id == "FONT-002" || id == "FONT-003" || id == "FONT-004" || id == "FONT-005":
 		return []string{"*.ttf", "*.otf", "*.ttc", "*.woff", "*.woff2"}
 	default:
 		return []string{"**"}
 	}
 }
+
+// HTML reports look up one rule per finding. Keep the sorted catalog private.
+var lookupCatalog = sync.OnceValue(BuiltinRuleCatalog)
 
 // LookupRuleInfo resolves a concrete rule ID, including dynamic package IOCs.
 func LookupRuleInfo(id string) (RuleInfo, bool) {
@@ -320,15 +318,15 @@ func LookupRuleInfo(id string) (RuleInfo, bool) {
 	if strings.HasPrefix(id, "IOC-PKG-") {
 		lookup = "IOC-PKG-*"
 	}
-	for _, item := range BuiltinRuleCatalog() {
-		if item.ID == lookup {
-			if lookup != id {
-				item.ID = id
-			}
-			return item, true
-		}
+	items := lookupCatalog()
+	i, ok := sort.Find(len(items), func(i int) int { return strings.Compare(lookup, items[i].ID) })
+	if !ok {
+		return RuleInfo{}, false
 	}
-	return RuleInfo{}, false
+	item := items[i]
+	item.ID = id
+	item.ApplicablePaths = slices.Clone(item.ApplicablePaths)
+	return item, true
 }
 
 // NormalizeFinding fills additive review fields when reading a legacy report.

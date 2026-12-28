@@ -2,6 +2,7 @@ package scan
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -16,12 +17,12 @@ import (
 	"slices"
 	"sort"
 	"strings"
-	"unicode"
 	"unicode/utf8"
 
 	"github.com/Kevin-Umali/repyy/internal/intel"
 	"github.com/Kevin-Umali/repyy/internal/manifest"
 	"github.com/Kevin-Umali/repyy/internal/model"
+	"github.com/Kevin-Umali/repyy/internal/redact"
 	"github.com/Kevin-Umali/repyy/internal/registry"
 	"github.com/Kevin-Umali/repyy/internal/scan/media"
 	"github.com/Kevin-Umali/repyy/internal/scan/supplychain"
@@ -35,7 +36,7 @@ const (
 	maxRuleLines           = 250_000
 )
 
-// Limits bounds repository and archive work performed on untrusted input.
+// Limits bounds repository and archive work performed on untrusted input. Zero fields use their defaults.
 type Limits struct {
 	MaxFiles        int
 	MaxFileBytes    int64
@@ -47,6 +48,11 @@ type Limits struct {
 // DefaultLimits returns conservative bounds suitable for interactive scans.
 func DefaultLimits() Limits {
 	return Limits{MaxFiles: 100_000, MaxFileBytes: 50 << 20, MaxArchiveFiles: 10_000, MaxArchiveBytes: 1 << 30, MaxArchiveDepth: 3}
+}
+
+// Probe one byte beyond the limit without wrapping the largest valid limit.
+func (l Limits) fileReadLimit() int64 {
+	return min(l.MaxFileBytes, math.MaxInt64-1) + 1
 }
 
 // Options configures scanner rules, intelligence, dependency traversal, and limits.
@@ -88,9 +94,13 @@ func New(opts Options) *Scanner {
 	if opts.Intelligence == nil {
 		opts.Intelligence = intel.Builtin()
 	}
-	if opts.Limits.MaxFiles == 0 {
-		opts.Limits = DefaultLimits()
-	}
+	defaults := DefaultLimits()
+	limits := &opts.Limits
+	limits.MaxFiles = cmp.Or(limits.MaxFiles, defaults.MaxFiles)
+	limits.MaxFileBytes = cmp.Or(limits.MaxFileBytes, defaults.MaxFileBytes)
+	limits.MaxArchiveFiles = cmp.Or(limits.MaxArchiveFiles, defaults.MaxArchiveFiles)
+	limits.MaxArchiveBytes = cmp.Or(limits.MaxArchiveBytes, defaults.MaxArchiveBytes)
+	limits.MaxArchiveDepth = cmp.Or(limits.MaxArchiveDepth, defaults.MaxArchiveDepth)
 	return &Scanner{opts: opts}
 }
 
@@ -99,6 +109,16 @@ var dependencyDirs = map[string]bool{
 	"vendor": true, "target": true, ".gradle": true, ".m2": true,
 	"__pycache__": true, ".convex": true, ".expo": true,
 	".next": true, ".turbo": true, "Pods": true, "DerivedData": true,
+}
+
+type findingKey struct {
+	ruleID, path, message, context string
+	severity                       model.Severity
+	confidence                     model.Confidence
+}
+
+func keyForFinding(f *model.Finding) findingKey {
+	return findingKey{f.RuleID, f.Path, f.Message, f.Context, f.Severity, f.Confidence}
 }
 
 // Scan inspects one local repository root without executing its contents.
@@ -135,7 +155,7 @@ func (s *Scanner) Scan(ctx context.Context, root string) (model.Coverage, []mode
 	walkFinished := false
 	defer func() { cache.finish(ctx, walkFinished) }()
 	findings := make([]model.Finding, 0)
-	seen := map[string]int{}
+	seen := map[findingKey]int{}
 	locationTotal := 0
 	locationDetailTruncated := false
 	cargoBuilds := supplychain.NewCargoBuildInventory()
@@ -147,13 +167,17 @@ func (s *Scanner) Scan(ctx context.Context, root string) (model.Coverage, []mode
 	add := func(f model.Finding) {
 		applyPathContext(&f)
 		NormalizeFinding(&f)
-		key := f.RuleID + "\x00" + f.Path + "\x00" + f.Message + "\x00" + f.Context + "\x00" + string(f.Severity) + "\x00" + string(f.Confidence)
+		key := keyForFinding(&f)
+		if f.LocationsOmitted > 0 {
+			locationDetailTruncated = true
+		}
 		if index, ok := seen[key]; ok {
 			increment := f.Occurrences
 			if increment < 1 {
 				increment = 1
 			}
 			findings[index].Occurrences += increment
+			findings[index].LocationsOmitted += f.LocationsOmitted
 			for _, location := range f.Locations {
 				if hasLocation(findings[index].Locations, location) {
 					continue
@@ -263,85 +287,85 @@ func (s *Scanner) reportProgress(coverage model.Coverage) {
 }
 
 func correlate(findings []model.Finding, add func(model.Finding)) {
-	type signalSet struct {
-		rules     map[string]bool
-		locations []model.Location
-	}
+	// Keep references until a combination actually fires. Many files have only
+	// one kind of signal and need no copies of their evidence.
 	type signals struct {
-		network, fingerprint, environment, execution, evasion signalSet
+		network, fingerprint, environment, execution, evasion []*model.Finding
 	}
 	byPath := map[string]*signals{}
-	for _, f := range findings {
+	for i := range findings {
+		f := &findings[i]
 		if f.Confidence == model.ConfidenceLow || f.Context != "executable" || f.Disposition == model.DispositionInformational {
 			continue
 		}
 		sig := byPath[f.Path]
 		if sig == nil {
-			sig = &signals{
-				network: signalSet{rules: map[string]bool{}}, fingerprint: signalSet{rules: map[string]bool{}},
-				environment: signalSet{rules: map[string]bool{}}, execution: signalSet{rules: map[string]bool{}},
-				evasion: signalSet{rules: map[string]bool{}},
-			}
+			sig = &signals{}
 			byPath[f.Path] = sig
-		}
-		addSignal := func(set *signalSet) {
-			set.rules[f.RuleID] = true
-			locations := f.Locations
-			if len(locations) == 0 {
-				locations = []model.Location{{Path: f.Path, StartLine: f.Line, Evidence: f.Evidence}}
-			}
-			for _, location := range locations {
-				if !hasLocation(set.locations, location) {
-					set.locations = append(set.locations, location)
-				}
-			}
 		}
 		switch f.Category {
 		case "remote-fetch", "exfiltration":
-			addSignal(&sig.network)
+			sig.network = append(sig.network, f)
 		case "host-fingerprinting":
-			addSignal(&sig.fingerprint)
+			sig.fingerprint = append(sig.fingerprint, f)
 		case "credential-harvesting", "environment-access", "secret":
-			addSignal(&sig.environment)
+			sig.environment = append(sig.environment, f)
 		case "dynamic-execution", "process-execution":
-			addSignal(&sig.execution)
+			sig.execution = append(sig.execution, f)
 		case "sandbox-evasion":
-			addSignal(&sig.evasion)
+			sig.evasion = append(sig.evasion, f)
 		}
 	}
 	// The shared location budget is consumed in insertion order.
 	for _, path := range slices.Sorted(maps.Keys(byPath)) {
 		sig := byPath[path]
-		if len(sig.network.rules) > 0 && (len(sig.fingerprint.rules) > 0 || len(sig.environment.rules) > 0) {
+		if len(sig.network) > 0 && (len(sig.fingerprint) > 0 || len(sig.environment) > 0) {
 			h := sha256.Sum256([]byte("COMBO-001\x00" + path))
 			add(correlatedFinding("COMBO-001", "collection-and-exfiltration", path, "Host or credential collection appears alongside network transfer", "Do not run until the data flow and destination are verified.", h, sig.network, sig.fingerprint, sig.environment))
 		}
-		if len(sig.network.rules) > 0 && len(sig.execution.rules) > 0 {
+		if len(sig.network) > 0 && len(sig.execution) > 0 {
 			h := sha256.Sum256([]byte("COMBO-002\x00" + path))
 			finding := correlatedFinding("COMBO-002", "fetch-and-execute", path, "Network retrieval appears alongside command or code execution", "Do not run the repository; verify the fetched content and execution path.", h, sig.network, sig.execution)
 			finding.Severity = model.SeverityCritical
 			add(finding)
 		}
-		if len(sig.evasion.rules) > 0 && len(sig.execution.rules) > 0 {
+		if len(sig.evasion) > 0 && len(sig.execution) > 0 {
 			h := sha256.Sum256([]byte("COMBO-003\x00" + path))
 			add(correlatedFinding("COMBO-003", "evasion-and-execution", path, "CI or sandbox evasion appears alongside dynamic execution", "Do not run until the environment checks and execution path are verified.", h, sig.evasion, sig.execution))
 		}
 	}
 }
 
-func correlatedFinding(id, category, path, message, remediation string, hash [32]byte, sets ...struct {
-	rules     map[string]bool
-	locations []model.Location
-}) model.Finding {
+type locationKey struct {
+	path       string
+	start, end int
+}
+
+func correlatedFinding(id, category, path, message, remediation string, hash [32]byte, sets ...[]*model.Finding) model.Finding {
 	rules := map[string]bool{}
-	locations := make([]model.Location, 0)
+	size := 0
 	for _, set := range sets {
-		for ruleID := range set.rules {
-			rules[ruleID] = true
+		count := 0
+		for _, f := range set {
+			count += max(1, len(f.Locations))
 		}
-		for _, location := range set.locations {
-			if !hasLocation(locations, location) {
-				locations = append(locations, location)
+		size = max(size, count)
+	}
+	seen := make(map[locationKey]bool, size)
+	locations := make([]model.Location, 0, size)
+	for _, set := range sets {
+		for _, f := range set {
+			rules[f.RuleID] = true
+			source := f.Locations
+			if len(source) == 0 {
+				source = []model.Location{{Path: f.Path, StartLine: f.Line, Evidence: f.Evidence}}
+			}
+			for _, location := range source {
+				key := locationKey{location.Path, location.StartLine, location.EndLine}
+				if !seen[key] {
+					seen[key] = true
+					locations = append(locations, location)
+				}
 			}
 		}
 	}
@@ -402,7 +426,7 @@ func (s *Scanner) scanContent(ctx context.Context, path string, data []byte, mod
 	}
 	// Rule evaluation keeps two line views. Bound their slice metadata before
 	// splitting attacker-controlled files with millions of tiny lines.
-	if bytes.Count(data, []byte{'\n'}) > maxRuleLines {
+	if exceedsRuleLineLimit(data) {
 		coverage.Complete = false
 		coverage.Skipped = append(coverage.Skipped, path+" (line-count limit)")
 		return nil
@@ -469,18 +493,20 @@ func (s *Scanner) scanContent(ctx context.Context, path string, data []byte, mod
 
 	lines := splitLines(data)
 	codeData := codeProjection(path, data)
-	codeLines := splitLines(codeData)
 	folded := foldText(data)
-	var foldedCode *foldedText
-	codeFolded := false
+	codeLines := lines
+	foldedCode := folded
+	if !bytes.Equal(codeData, data) {
+		codeLines = splitLines(codeData)
+		foldedCode = nil
+	}
+	rulePath := strings.ToLower(innerPath(path))
+	ruleBase := filepath.Base(rulePath)
 	for _, rule := range s.opts.Rules {
 		if ctx.Err() != nil {
 			return nil
 		}
-		if !rule.Applies(path) || !rule.screen.admitsFile(folded) {
-			continue
-		}
-		if rule.MatchScope == "structured" {
+		if rule.MatchScope == "structured" || !rule.appliesTo(rulePath, ruleBase) {
 			continue
 		}
 		matchLines := lines
@@ -493,12 +519,12 @@ func (s *Scanner) scanContent(ctx context.Context, path string, data []byte, mod
 			// Python decodes .pth files with utf-8-sig and uses splitlines.
 			text := strings.TrimPrefix(string(data), "\ufeff")
 			text = strings.NewReplacer("\r\n", "\n", "\r", "\n", "\v", "\n", "\f", "\n", "\x1c", "\n", "\x1d", "\n", "\x1e", "\n", "\u0085", "\n", "\u2028", "\n", "\u2029", "\n").Replace(text)
-			if strings.Count(text, "\n") > maxRuleLines {
+			matchData = []byte(text)
+			if exceedsRuleLineLimit(matchData) {
 				coverage.Complete = false
 				coverage.Skipped = append(coverage.Skipped, path+" (line-count limit)")
 				continue
 			}
-			matchData = []byte(text)
 			matchFolded = foldText(matchData)
 			evidenceData = matchData
 			matchLines = splitLines(matchData)
@@ -508,10 +534,15 @@ func (s *Scanner) scanContent(ctx context.Context, path string, data []byte, mod
 		if rule.MatchScope == "code" {
 			matchLines = codeLines
 			matchData = codeData
-			if !codeFolded {
-				foldedCode, codeFolded = foldText(codeData), true
+			if foldedCode == nil {
+				foldedCode = foldText(codeData)
 			}
 			matchFolded = foldedCode
+		}
+		// Screen the same text the expression sees. Replacing comments with
+		// spaces can create a literal absent in the original bytes.
+		if !rule.screen.admitsFile(matchFolded) {
+			continue
 		}
 		emit := func(i, end, offset int, original, evidence []byte, matches [][]int) {
 			if rule.ID == "GITHOOK-001" && disabledHooksPath(original) {
@@ -527,16 +558,16 @@ func (s *Scanner) scanContent(ctx context.Context, path string, data []byte, mod
 				return
 			}
 			severity, confidence := rule.Severity, rule.Confidence
-			if rule.ID == "EXFIL-001" && lexicallySegmented(path) {
-				var code []byte
+			var code []byte
+			if rule.ID == "EXEC-002" || rule.ID == "EXFIL-001" {
 				if end > i {
 					code = codeData[offset : offset+len(original)]
 				} else if i < len(codeLines) {
 					code = codeLines[i]
 				}
-				if !rule.re.Match(code) {
-					confidence = model.ConfidenceLow
-				}
+			}
+			if rule.ID == "EXFIL-001" && commentPrefix(filepath.Ext(ruleBase)) != "" && !rule.re.Match(code) {
+				confidence = model.ConfidenceLow
 			}
 			findingContext := matchContext(rule, path, original)
 			if skipContextualRule(rule.ID, findingContext, path) {
@@ -544,7 +575,7 @@ func (s *Scanner) scanContent(ctx context.Context, path string, data []byte, mod
 			}
 			downgraded := downgradeAllowed(rule.allowsContextDowngrade(), rule.ID, rule.Category, findingContext) && isContextualContext(findingContext)
 			severity, confidence = contextualize(downgraded, findingContext, severity, confidence)
-			severity, disposition := refineMatch(rule, ruleMatch{path: path, line: original, spans: matches, file: data}, severity)
+			severity, disposition := refineMatch(rule, ruleMatch{path: path, line: original, code: code, spans: matches, file: data}, severity)
 			finding := s.findingRange(rule.ID, rule.Category, severity, confidence, path, i+1, end+1, rule.Description, safeEvidence(evidence), rule.Remediation)
 			finding.Occurrences = len(matches)
 			finding.Context = findingContext
@@ -571,7 +602,7 @@ func (s *Scanner) scanContent(ctx context.Context, path string, data []byte, mod
 			if i%1024 == 0 && ctx.Err() != nil {
 				return nil
 			}
-			if i < len(matchLines) && lineScreen.admitsLine(folded, i, matchLines[i]) {
+			if i < len(matchLines) && lineScreen.admitsLine(matchFolded, i, matchLines[i]) {
 				if matches := rule.re.FindAllIndex(matchLines[i], -1); len(matches) > 0 {
 					emit(i, i, offset, originalLines[i], originalLines[i], matches)
 				}
@@ -668,6 +699,9 @@ func additionalMatches(rule Rule, data []byte) []fileMatch {
 		if breaks == 0 && !trailingEmpty && !endsWithCR {
 			continue
 		}
+		if sameLineMatch(rule, data, start, end) {
+			continue
+		}
 		before := data[prev:start]
 		line += bytes.Count(before, []byte{'\n'})
 		if n := bytes.LastIndexByte(before, '\n'); n >= 0 {
@@ -679,6 +713,27 @@ func additionalMatches(rule Rule, data []byte) []fileMatch {
 	return extra
 }
 
+// A whole-file regexp can consume a preceding blank line or trailing CR
+// around a complete line hit. Drop it only if the line view really matches
+// the same non-whitespace span. Rules requiring a delimiter still need it.
+func sameLineMatch(rule Rule, data []byte, start, end int) bool {
+	span := data[start:end]
+	text := bytes.TrimSpace(span)
+	if len(text) == 0 || bytes.IndexByte(text, '\n') >= 0 {
+		return false
+	}
+	first := start + bytes.Index(span, text)
+	lineStart := bytes.LastIndexByte(data[:first], '\n') + 1
+	line, _, _ := bytes.Cut(data[lineStart:], []byte{'\n'})
+	line = bytes.TrimSuffix(line, []byte{'\r'})
+	for _, loc := range rule.re.FindAllIndex(line, -1) {
+		if lineStart+loc[0] <= first && lineStart+loc[1] >= first+len(text) && bytes.Equal(bytes.TrimSpace(line[loc[0]:loc[1]]), text) {
+			return true
+		}
+	}
+	return false
+}
+
 func qualifyingLineMatches(ruleID, path string, lineIndex int, original []byte, matches [][]int) [][]int {
 	qualified := matches[:0]
 	for _, match := range matches {
@@ -686,6 +741,9 @@ func qualifyingLineMatches(ruleID, path string, lineIndex int, original []byte, 
 			continue
 		}
 		value := original[match[0]:match[1]]
+		if ruleID == "CICD-002" && !workflow.HasUntrustedEventExpression(string(original[match[0]:])) {
+			continue
+		}
 		if ruleID == "EXEC-002" && bytes.HasPrefix(value, []byte("spawn")) &&
 			bytes.HasSuffix(original[:match[0]], []byte("std::thread::")) && strings.EqualFold(filepath.Ext(innerPath(path)), ".rs") {
 			continue
@@ -758,7 +816,7 @@ func (s *Scanner) scanWorkflowActions(path string, data []byte, add func(model.F
 				key, value := node.Content[i], node.Content[i+1]
 				if key.Value == "uses" && value.Kind == yaml.ScalarNode {
 					ref := strings.TrimSpace(value.Value)
-					if !strings.HasPrefix(ref, "./") && strings.Contains(ref, "@") && !pinnedAction([]byte("uses: "+ref)) {
+					if !strings.HasPrefix(ref, "./") && strings.Contains(ref, "@") && !pinnedAction(ref) {
 						finding := s.finding("CICD-003", "ci-workflow-integrity", model.SeverityMedium, model.ConfidenceHigh, path, value.Line, "GitHub Action is referenced by a mutable tag or branch", safeEvidence([]byte("uses: "+ref)), "Pin third-party actions to a reviewed full commit SHA.")
 						finding.Context = "ci-workflow"
 						finding.Disposition = model.DispositionHarden
@@ -824,11 +882,10 @@ func scanRelevantText(path string, data []byte, mode os.FileMode) bool {
 	if mode&0o111 != 0 || bytes.HasPrefix(data, []byte("#!")) {
 		return true
 	}
-	if i := strings.LastIndex(path, "!"); i >= 0 {
-		path = path[i+1:]
-	}
+	path = innerPath(path)
 	base := strings.ToLower(filepath.Base(path))
-	if strings.Contains(filepath.ToSlash(path), "/.git/") || strings.HasPrefix(filepath.ToSlash(path), ".git/") {
+	normalized := "/" + strings.ToLower(path)
+	if strings.Contains(normalized, "/.git/") || isAgentInstructionPath(normalized, base) {
 		return true
 	}
 	if _, supported := manifest.Parse(path, nil); supported {
@@ -837,19 +894,28 @@ func scanRelevantText(path string, data []byte, mode os.FileMode) bool {
 	if supplychain.IsJVMWrapper(path) {
 		return true
 	}
-	normalized := "/" + strings.ToLower(filepath.ToSlash(path))
-	if strings.HasSuffix(normalized, "/.bundle/config") || strings.HasSuffix(normalized, "/.cargo/config") {
+	if strings.HasSuffix(normalized, "/.bundle/config") || strings.HasSuffix(normalized, "/.cargo/config") ||
+		strings.HasPrefix(base, "dockerfile.") || strings.HasPrefix(base, "requirements") && strings.HasSuffix(base, ".txt") {
 		return true
 	}
 	switch base {
-	case "dockerfile", "makefile", "gemfile", ".npmrc", ".yarnrc", ".yarnrc.yml", "package-lock.json", "yarn.lock", "pnpm-lock.yaml", "cargo.lock", "go.sum", "go.work", "pipfile", "pipfile.lock", "poetry.lock", "requirements.txt", "nuget.config":
+	case "dockerfile", "makefile", "gnumakefile", "build", "build.bazel", "workspace", "workspace.bazel", "cmakelists.txt", "meson.build", "meson_options.txt", "jenkinsfile",
+		".envrc", ".exrc", ".nvimrc", ".gitattributes", "shell.nix", "flake.nix", "build.gradle", "settings.gradle",
+		"gemfile", "gemfile.lock", ".npmrc", ".yarnrc", ".yarnrc.yml", "package-lock.json", "yarn.lock", "pnpm-lock.yaml", "cargo.lock", "go.sum", "go.work", "pipfile", "pipfile.lock", "poetry.lock", "nuget.config":
 		return true
 	}
-	switch strings.ToLower(filepath.Ext(base)) {
+	switch filepath.Ext(base) {
+	case ".code-workspace", ".vim", ".mdc", ".hook", ".service", ".timer", ".plist", ".mk", ".cmake", ".bzl", ".gemspec":
+		return true
 	case ".sh", ".bash", ".zsh", ".fish", ".ps1", ".bat", ".cmd", ".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".py", ".pyw", ".pth", ".rb", ".go", ".rs", ".java", ".kt", ".swift", ".cs", ".php", ".c", ".h", ".cc", ".cpp", ".hpp", ".cxx", ".kts", ".lua", ".md", ".mdx", ".markdown", ".html", ".htm", ".css", ".sql", ".yml", ".yaml", ".toml", ".json", ".jsonc", ".ipynb", ".xml", ".ini", ".cfg", ".conf", ".props", ".targets":
 		return true
 	}
 	return false
+}
+
+// Like splitLines, count the last line only when it has content or a terminator.
+func exceedsRuleLineLimit(data []byte) bool {
+	return bytes.Count(bytes.TrimSuffix(data, []byte{'\n'}), []byte{'\n'}) >= maxRuleLines
 }
 
 // splitLines returns views into data with bufio.ScanLines semantics: lines end at
@@ -871,28 +937,30 @@ func splitLines(data []byte) [][]byte {
 	return lines
 }
 
-// codeProjection preserves byte offsets while replacing definite comments and
-// string contents with spaces. Unsupported or ambiguous inputs are returned
-// unchanged so precision improvements never silently create a coverage gap.
 func blankUnlessNewline(out []byte, i int, b byte) {
 	if b != '\n' {
 		out[i] = ' '
 	}
 }
 
+func commentPrefix(ext string) string {
+	switch ext {
+	case ".c", ".cc", ".cpp", ".cxx", ".h", ".hpp", ".cs", ".go", ".java", ".js", ".jsx", ".kt", ".kts", ".mjs", ".cjs", ".rs", ".swift", ".ts", ".tsx":
+		return "//"
+	case ".py", ".pyw", ".rb", ".sh", ".bash", ".zsh", ".ps1", ".toml", ".yaml", ".yml":
+		return "#"
+	default:
+		return ""
+	}
+}
+
+// codeProjection preserves byte offsets while replacing definite comments and
+// string contents with spaces. Unsupported or ambiguous inputs are returned
+// unchanged so precision improvements never silently create a coverage gap.
 func codeProjection(path string, data []byte) []byte {
 	ext := strings.ToLower(filepath.Ext(innerPath(path)))
-	cLike := map[string]bool{
-		".c": true, ".cc": true, ".cpp": true, ".cxx": true, ".h": true, ".hpp": true,
-		".cs": true, ".go": true, ".java": true, ".js": true, ".jsx": true,
-		".kt": true, ".kts": true, ".mjs": true, ".cjs": true, ".rs": true,
-		".swift": true, ".ts": true, ".tsx": true,
-	}
-	hashComments := map[string]bool{
-		".py": true, ".pyw": true, ".rb": true, ".sh": true, ".bash": true,
-		".zsh": true, ".ps1": true, ".toml": true, ".yaml": true, ".yml": true,
-	}
-	if !cLike[ext] && !hashComments[ext] {
+	prefix := commentPrefix(ext)
+	if prefix == "" {
 		return data
 	}
 	out := append([]byte(nil), data...)
@@ -968,19 +1036,19 @@ func codeProjection(path string, data []byte) []byte {
 					}
 				}
 			}
-			if cLike[ext] && i+1 < len(data) && data[i] == '/' && data[i+1] == '/' {
+			if prefix == "//" && i+1 < len(data) && data[i] == '/' && data[i+1] == '/' {
 				out[i], out[i+1] = ' ', ' '
 				i++
 				state = stateLineComment
 				continue
 			}
-			if cLike[ext] && i+1 < len(data) && data[i] == '/' && data[i+1] == '*' {
+			if prefix == "//" && i+1 < len(data) && data[i] == '/' && data[i+1] == '*' {
 				out[i], out[i+1] = ' ', ' '
 				i++
 				state = stateBlockComment
 				continue
 			}
-			if hashComments[ext] && data[i] == '#' {
+			if prefix == "#" && data[i] == '#' {
 				out[i] = ' '
 				state = stateLineComment
 				continue
@@ -1003,7 +1071,7 @@ func codeProjection(path string, data []byte) []byte {
 				out[i] = ' '
 				state = stateDouble
 			case '`':
-				if cLike[ext] {
+				if prefix == "//" {
 					out[i] = ' '
 					state = stateBacktick
 				}
@@ -1011,16 +1079,6 @@ func codeProjection(path string, data []byte) []byte {
 		}
 	}
 	return out
-}
-
-func lexicallySegmented(path string) bool {
-	ext := strings.ToLower(filepath.Ext(innerPath(path)))
-	switch ext {
-	case ".c", ".cc", ".cpp", ".cxx", ".h", ".hpp", ".cs", ".go", ".java", ".js", ".jsx", ".kt", ".kts", ".mjs", ".cjs", ".rs", ".swift", ".ts", ".tsx", ".py", ".pyw", ".rb", ".sh", ".bash", ".zsh", ".ps1", ".toml", ".yaml", ".yml":
-		return true
-	default:
-		return false
-	}
 }
 
 func entropy(data []byte) float64 {
@@ -1069,10 +1127,16 @@ func looksLikeSignatureDefinition(line []byte) bool {
 	return strings.HasPrefix(l, "{") && strings.Contains(l, "ID:") && strings.Contains(l, "Category:")
 }
 
+func contextPath(path string) string {
+	// A member's first directory has the same meaning as a top-level directory.
+	// Keep the enclosing directories too, including an outer test fixture.
+	fullPath := strings.ReplaceAll(strings.ToLower(filepath.ToSlash(path)), "!", "/")
+	return "/" + strings.TrimPrefix(fullPath, "/")
+}
+
 func classifyContext(path string, line []byte) string {
-	fullPath := strings.ToLower(filepath.ToSlash(path))
+	slashed := contextPath(path)
 	plainPath := strings.ToLower(innerPath(path))
-	slashed := "/" + strings.TrimPrefix(fullPath, "/")
 	ext := filepath.Ext(plainPath)
 	base := filepath.Base(plainPath)
 	if strings.Contains(slashed, "/.local-evidence/") || strings.Contains(slashed, "/evidence/") {
@@ -1169,7 +1233,7 @@ func matchContext(rule Rule, path string, line []byte) string {
 	if rule.Category == "prompt-injection" && context == "executable" && strings.EqualFold(filepath.Ext(innerPath(path)), ".mdx") {
 		context = "documentation"
 	}
-	if !definiteCommentLine(path, line) {
+	if !definiteCommentLine(path, line, rule.MatchScope == "code") {
 		return context
 	}
 	switch rule.Category {
@@ -1180,16 +1244,21 @@ func matchContext(rule Rule, path string, line []byte) string {
 	}
 }
 
-func definiteCommentLine(path string, line []byte) bool {
+func definiteCommentLine(path string, line []byte, codeOnly bool) bool {
 	trimmed := strings.TrimSpace(string(line))
 	if trimmed == "" {
 		return false
 	}
 	ext := strings.ToLower(filepath.Ext(innerPath(path)))
-	switch ext {
-	case ".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".go", ".java", ".kt", ".kts", ".rs", ".swift", ".c", ".cc", ".cpp", ".h", ".hpp", ".cs":
-		return strings.HasPrefix(trimmed, "//") || strings.HasPrefix(trimmed, "/*") || strings.HasPrefix(trimmed, "*")
-	case ".py", ".pyw", ".rb", ".sh", ".bash", ".zsh", ".ps1", ".yaml", ".yml", ".toml":
+	switch commentPrefix(ext) {
+	case "//":
+		if strings.HasPrefix(trimmed, "//") {
+			return true
+		}
+		// A code-only match may follow a closing block comment on the same line.
+		block := strings.HasPrefix(trimmed, "/*") || strings.HasPrefix(trimmed, "*")
+		return block && (!codeOnly || !strings.Contains(trimmed, "*/"))
+	case "#":
 		return strings.HasPrefix(trimmed, "#")
 	default:
 		return false
@@ -1197,8 +1266,7 @@ func definiteCommentLine(path string, line []byte) bool {
 }
 
 func innerPath(path string) string {
-	parts := strings.Split(filepath.ToSlash(path), "!")
-	return parts[len(parts)-1]
+	return filepath.ToSlash(path[strings.LastIndexByte(path, '!')+1:])
 }
 
 func isContextualContext(context string) bool {
@@ -1251,7 +1319,7 @@ func skipContextualRule(ruleID, context, path string) bool {
 	if context != "generated" && context != "dependency" {
 		return false
 	}
-	if strings.Contains(strings.ToLower(filepath.ToSlash(path)), "/charting_library/bundles/") {
+	if strings.Contains(contextPath(path), "/charting_library/bundles/") {
 		switch ruleID {
 		case "EXEC-001", "PROTO-001", "OBFS-001", "OBFS-002", "OBFS-003", "OBFS-004", "OBFS-005", "OBFS-008":
 			return true
@@ -1266,48 +1334,33 @@ func skipContextualRule(ruleID, context, path string) bool {
 }
 
 func safeEvidence(line []byte) string {
-	input := strings.ReplaceAll(string(line), "\r\n", "\n")
+	input := redact.Lines(strings.ReplaceAll(string(line), "\r\n", "\n"))
 	redacted := make([]string, 0)
-	for _, sourceLine := range strings.Split(input, "\n") {
+	for sourceLine := range strings.SplitSeq(input, "\n") {
 		v := strings.TrimSpace(sourceLine)
-		v = strings.Map(func(r rune) rune {
-			if unicode.IsControl(r) {
-				return '�'
-			}
-			return r
-		}, v)
-		v = secretAssignmentRedactor.ReplaceAllString(v, "$1=[REDACTED]")
-		for _, re := range evidenceRedactors {
-			v = re.ReplaceAllString(v, "[REDACTED]")
-		}
 		words := strings.Fields(v)
 		for i, word := range words {
-			lower := strings.ToLower(word)
-			if !strings.Contains(word, "[REDACTED]") && (len([]rune(word)) > 40 || strings.Contains(lower, "token=") || strings.Contains(lower, "password=")) {
+			if strings.Contains(word, "[REDACTED]") {
+				continue
+			}
+			if len(word) > 40 && utf8.RuneCountInString(word) > 40 {
 				words[i] = "[REDACTED]"
+			} else if strings.Contains(word, "=") {
+				lower := strings.ToLower(word)
+				if strings.Contains(lower, "token=") || strings.Contains(lower, "password=") {
+					words[i] = "[REDACTED]"
+				}
 			}
 		}
 		v = strings.Join(words, " ")
-		runes := []rune(v)
-		if len(runes) > 160 {
-			v = string(runes[:160]) + "…"
+		if len(v) > 160 && utf8.RuneCountInString(v) > 160 {
+			v = string([]rune(v)[:160]) + "…"
 		}
 		if v != "" {
 			redacted = append(redacted, v)
 		}
 	}
 	return strings.Join(redacted, "\n")
-}
-
-var secretAssignmentRedactor = regexp.MustCompile(`(?i)\b(token|password|secret|api[_-]?key|access[_-]?token|client[_-]?secret)\b\s*[=:]\s*(?:"(?:\\.|[^"])*"|'(?:\\.|[^'])*'|[^\s,;]+)`)
-
-var evidenceRedactors = []*regexp.Regexp{
-	regexp.MustCompile(`AKIA[0-9A-Z]{16}`),
-	regexp.MustCompile(`gh[pousr]_[A-Za-z0-9_]{20,}`),
-	regexp.MustCompile(`github_pat_[A-Za-z0-9_]{20,}`),
-	regexp.MustCompile(`sk_live_[A-Za-z0-9]{16,}`),
-	regexp.MustCompile(`xox[baprs]-[A-Za-z0-9-]{16,}`),
-	regexp.MustCompile(`(?i)https://[^/@\s]+:[^/@\s]+@`),
 }
 
 func onlyTrustedRegistry(line []byte) bool {
@@ -1329,19 +1382,13 @@ func onlyTrustedRegistry(line []byte) bool {
 	return false
 }
 
-var actionRef = regexp.MustCompile(`(?i)uses:\s*[^\s@]+@([0-9a-z._/-]+)`)
-
-func pinnedAction(line []byte) bool {
-	m := actionRef.FindSubmatch(line)
-	if len(m) != 2 || len(m[1]) != 40 {
+func pinnedAction(ref string) bool {
+	_, revision, _ := strings.Cut(ref, "@")
+	if len(revision) != 40 {
 		return false
 	}
-	for _, b := range m[1] {
-		if !strings.ContainsRune("0123456789abcdefABCDEF", rune(b)) {
-			return false
-		}
-	}
-	return true
+	_, err := hex.DecodeString(revision)
+	return err == nil
 }
 
 var ipURL = regexp.MustCompile(`(?i)https?://([0-9]{1,3}(?:\.[0-9]{1,3}){3})(?:[/:]|$)`)

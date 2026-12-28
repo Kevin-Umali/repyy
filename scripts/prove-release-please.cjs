@@ -39,8 +39,13 @@ const github = {repository: {owner:'Kevin-Umali',repo:'repyy'}, getFileContentsO
  const cli=second.updates.find(x=>x.path==='cmd/repyy/main.go').updater.updateContent(fs.readFileSync('cmd/repyy/main.go','utf8'));
  assert.match(cli,/const developmentVersion = "0\.9\.0"/);
  assert.match(cli,/var version = developmentVersion \+ "-dev"/);
- const changelog=second.updates.find(x=>x.path==='site/CHANGELOG.md').updater.updateContent(fs.readFileSync('site/CHANGELOG.md','utf8'));
- assert.match(changelog,/^## \[0\.9\.0\]/m);
+ const previous=fs.readFileSync('site/CHANGELOG.md','utf8');
+ const changelog=second.updates.find(x=>x.path==='site/CHANGELOG.md').updater.updateContent(previous);
+ const added=changelog.split(/^## /m)[1];
+ assert.notEqual(changelog,previous);
+ assert.match(added,/^\[0\.9\.0\]/);
+ assert.match(added,/add release fixture/);
+ assert.match(added,/repair release fixture/);
 
  console.log('PASS: two successive conventional commits create one PR then update the same number with both notes; Makefile and changelog update to 0.9.0');
 })().catch(e=>{console.error(e);process.exit(1)});

@@ -6,11 +6,14 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/Kevin-Umali/repyy/internal/manifest"
 	"github.com/Kevin-Umali/repyy/internal/model"
 	"github.com/Kevin-Umali/repyy/internal/registry"
 )
@@ -190,14 +193,8 @@ func TestRegistryCheckLooksUpEachPackageOnceAndSkipsWorkspaces(t *testing.T) {
 
 	_, findings := New(Options{Registry: fake.client(t)}).Scan(context.Background(), root)
 
-	metadataRequests := 0
-	for _, path := range fake.requested() {
-		if path == "/npm/shared-new-lib" {
-			metadataRequests++
-		}
-	}
-	if metadataRequests != 1 {
-		t.Errorf("expected one metadata request, got %d: %v", metadataRequests, fake.requested())
+	if paths := fake.requested(); !slices.Equal(paths, []string{"/npm/shared-new-lib", "/downloads/shared-new-lib"}) {
+		t.Errorf("expected one metadata request and one download count for the shared dependency, got %v", paths)
 	}
 	if hasRule(findings, "PKG-011") {
 		t.Errorf("workspace packages defined in the repository are not registry dependencies: %+v", findings)
@@ -233,6 +230,30 @@ func TestRegistryFailureMarksCoverageIncomplete(t *testing.T) {
 	}
 	if _, ok := findingFor(findings, "PKG-010", "brand-new-dep"); !ok {
 		t.Errorf("successful lookups should still report: %+v", findings)
+	}
+}
+
+func TestRegistryWarningLimitCountsAllFailures(t *testing.T) {
+	t.Parallel()
+	ledger := newDependencyLedger()
+	for i := 201; i >= 0; i-- {
+		ledger.observe("package.json", "", []manifest.Dependency{{Ecosystem: "npm", Name: fmt.Sprintf("fixture-%03d", i), Version: "1.0.0"}})
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	coverage := model.Coverage{Complete: true}
+	New(Options{}).reportDependencyReputation(ctx, ledger, func(f model.Finding) {
+		t.Fatalf("cancelled lookup reported %+v", f)
+	}, &coverage)
+	if coverage.Complete || len(coverage.Warnings) != 2 || !strings.Contains(coverage.Warnings[0], "limited to 200 of 202") {
+		t.Fatalf("missing package or failure limit warning: %+v", coverage)
+	}
+	warning := coverage.Warnings[1]
+	if !strings.Contains(warning, "failed for 200 of 200") || !strings.HasSuffix(warning, "and 195 more") {
+		t.Errorf("wrong failure total: %s", warning)
+	}
+	if names := regexp.MustCompile("fixture-[0-9]+").FindAllString(warning, -1); !slices.Equal(names, []string{"fixture-000", "fixture-001", "fixture-002", "fixture-003", "fixture-004"}) {
+		t.Errorf("wrong warning details: %s", warning)
 	}
 }
 

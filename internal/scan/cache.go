@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"unicode/utf8"
 
 	"github.com/Kevin-Umali/repyy/internal/model"
 )
@@ -257,8 +258,15 @@ func (cache *fileCache) reuse(rel string, data []byte, mode os.FileMode, step *w
 }
 
 func (cache *fileCache) remember(rel, digest string, mode os.FileMode, step *walkStep) {
-	if cache == nil || !step.coverage.Complete {
+	if cache == nil || !step.coverage.Complete || !utf8.ValidString(rel) {
 		return
+	}
+	// JSON replaces invalid UTF-8, which can merge distinct archive members
+	// on the next scan. Leave this file out of the index instead.
+	for i := range step.findings {
+		if !utf8.ValidString(step.findings[i].Path) {
+			return
+		}
 	}
 	entry := cloneCachedFile(cachedFile{Digest: digest, Mode: mode, Coverage: step.coverage, Findings: step.findings})
 	encoded, err := json.Marshal(entry)

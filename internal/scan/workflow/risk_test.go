@@ -140,6 +140,11 @@ func TestMultilineWorkflowRunInterpolation(t *testing.T) {
 		dontWant    []string
 	}{
 		{
+			name:  "constrained value before an untrusted value",
+			steps: "      - run: |\n          echo \"${{ github.event.issue.number }}\"\n          echo \"${{ github.event.pull_request.title }}\"\n",
+			want:  []string{"CICD-002"},
+		},
+		{
 			name:  "untrusted comment in block command",
 			steps: "      - run: |\n          echo \"${{ github.event.comment.body }}\"\n",
 			want:  []string{"CICD-002"},
