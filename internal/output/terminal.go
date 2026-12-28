@@ -49,11 +49,7 @@ func terminal(w io.Writer, report model.Report, opts Options) error {
 				}
 				label := strings.ToUpper(string(f.Severity)) + " · " + strings.ToUpper(string(f.Confidence))
 				fmt.Fprintf(w, "  %s  %s · %s\n", paint(severityColor(f.Severity), label), displayText(f.RuleID), displayText(f.Message))
-				locations := f.Locations
-				if len(locations) == 0 {
-					locations = []model.Location{{Path: f.Path, StartLine: f.Line, Evidence: f.Evidence}}
-				}
-				for _, location := range locations {
+				for _, location := range f.ReviewLocations() {
 					fmt.Fprintf(w, "      %s\n", formatLocation(location))
 					for _, evidenceLine := range strings.Split(location.Evidence, "\n") {
 						if evidenceLine != "" {
@@ -125,7 +121,7 @@ func filterFindings(findings []model.Finding, opts Options) []model.Finding {
 
 func sortFindings(findings []model.Finding, groupBy string) {
 	sort.SliceStable(findings, func(i, j int) bool {
-		left, right := findings[i], findings[j]
+		left, right := &findings[i], &findings[j]
 		switch groupBy {
 		case "file":
 			if left.Path != right.Path {
@@ -136,26 +132,30 @@ func sortFindings(findings []model.Finding, groupBy string) {
 				return left.RuleID < right.RuleID
 			}
 		}
-		if left.Severity.Rank() != right.Severity.Rank() {
-			return left.Severity.Rank() > right.Severity.Rank()
-		}
-		if left.Confidence.Rank() != right.Confidence.Rank() {
-			return left.Confidence.Rank() > right.Confidence.Rank()
-		}
-		if left.Path != right.Path {
-			return left.Path < right.Path
-		}
-		if left.Line != right.Line {
-			return left.Line < right.Line
-		}
-		if left.RuleID != right.RuleID {
-			return left.RuleID < right.RuleID
-		}
-		if left.Message != right.Message {
-			return left.Message < right.Message
-		}
-		return left.Fingerprint < right.Fingerprint
+		return higherPriority(left, right)
 	})
+}
+
+func higherPriority(left, right *model.Finding) bool {
+	if a, b := left.Severity.Rank(), right.Severity.Rank(); a != b {
+		return a > b
+	}
+	if a, b := left.Confidence.Rank(), right.Confidence.Rank(); a != b {
+		return a > b
+	}
+	if left.Path != right.Path {
+		return left.Path < right.Path
+	}
+	if left.Line != right.Line {
+		return left.Line < right.Line
+	}
+	if left.RuleID != right.RuleID {
+		return left.RuleID < right.RuleID
+	}
+	if left.Message != right.Message {
+		return left.Message < right.Message
+	}
+	return left.Fingerprint < right.Fingerprint
 }
 
 func findingGroup(f model.Finding, groupBy string) string {
@@ -184,20 +184,20 @@ func printVerdictReason(w io.Writer, result model.RepoResult) {
 }
 
 func highestPriorityFinding(findings []model.Finding, blocksOnly bool) (model.Finding, bool) {
-	candidates := append([]model.Finding(nil), findings...)
-	if blocksOnly {
-		candidates = candidates[:0]
-		for _, finding := range findings {
-			if finding.Disposition == model.DispositionBlock {
-				candidates = append(candidates, finding)
-			}
+	var best *model.Finding
+	for i := range findings {
+		finding := &findings[i]
+		if blocksOnly && finding.Disposition != model.DispositionBlock {
+			continue
+		}
+		if best == nil || higherPriority(finding, best) {
+			best = finding
 		}
 	}
-	if len(candidates) == 0 {
+	if best == nil {
 		return model.Finding{}, false
 	}
-	sortFindings(candidates, "severity")
-	return candidates[0], true
+	return *best, true
 }
 
 func coverageLabel(coverage model.Coverage) string {

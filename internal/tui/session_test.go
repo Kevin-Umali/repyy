@@ -264,9 +264,22 @@ func finding(rule string, severity model.Severity, path string, line int) model.
 
 func TestFindingsHeaderCountsSeverities(t *testing.T) {
 	t.Parallel()
-	s := reviewSession(t, finding("A", model.SeverityHigh, "a.js", 1), finding("B", model.SeverityHigh, "b.js", 2), finding("C", model.SeverityMedium, "c.js", 3))
-	if got := ansi.Strip(s.View().Content); !strings.Contains(got, "high 2 · medium 1") {
-		t.Fatalf("severity counts missing: %q", got)
+	s := newSession(context.Background(), Options{Presentation: output.DefaultOptions()}, nil)
+	s.resize(100, 30)
+	s.Update(loadResult{report: model.Report{Results: []model.RepoResult{
+		{Target: "first", Verdict: model.VerdictReview, Coverage: model.Coverage{Complete: true, FilesScanned: 2}, Findings: []model.Finding{
+			finding("A", model.SeverityHigh, "a.js", 1), finding("B", model.SeverityHigh, "a.js", 2), finding("C", model.SeverityMedium, "b.js", 3),
+		}},
+		{Target: "empty", Verdict: model.VerdictNoFindings, Coverage: model.Coverage{Complete: true}},
+	}}})
+	if got := ansi.Strip(s.View().Content); !strings.Contains(got, "high 2 · medium 1") || !strings.Contains(got, "2 flagged") {
+		t.Fatalf("severity or file counts missing: %q", got)
+	}
+	press(s, "2")
+	s.Update(tea.KeyPressMsg{Code: tea.KeyDown})
+	press(s, "enter")
+	if got := ansi.Strip(s.View().Content); !strings.Contains(got, "0 findings") || !strings.Contains(got, "0 flagged") {
+		t.Fatalf("counts did not follow the selected repository: %q", got)
 	}
 }
 
@@ -304,12 +317,25 @@ func TestCopyLocationConfirmsUntilNextKey(t *testing.T) {
 	if got := ansi.Strip(s.View().Content); strings.Contains(got, "Copied") {
 		t.Fatalf("copy confirmation outlived the next key: %q", got)
 	}
+
+	for _, path := range []string{strings.Repeat("x", 26), strings.Repeat("作品/", 12) + "file.js"} {
+		narrow := reviewSession(t, finding("A", model.SeverityHigh, path, 1))
+		narrow.resize(60, 20)
+		if cmd := press(narrow, "y"); cmd == nil || fmt.Sprint(cmd()) != path+":1" {
+			t.Fatal("copying a long path lost the full file location")
+		}
+		lines := strings.Split(ansi.Strip(narrow.View().Content), "\n")
+		status := lines[len(lines)-2]
+		if !strings.Contains(status, "Copied") || ansi.StringWidth(status) > 60 {
+			t.Fatalf("copy confirmation does not fit: %q", status)
+		}
+	}
 }
 
 func TestHandoffListsFindingsHiddenByDisplayFilters(t *testing.T) {
 	t.Parallel()
 	s := reviewSession(t, finding("A", model.SeverityHigh, "a.js", 1), finding("LOW-1", model.SeverityLow, "low.js", 9))
-	s.review.minSeverity = model.SeverityHigh
+	s.review.presentation.MinSeverity = model.SeverityHigh
 	s.review.selectRepo(0)
 	press(s, "h")
 	brief := s.review.readerText

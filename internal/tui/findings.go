@@ -76,18 +76,14 @@ func (d findingRows) Render(w io.Writer, m list.Model, index int, item list.Item
 	fmt.Fprint(w, strings.Join(lines, "\n"))
 }
 
-func severityCounts(findings []model.Finding) string {
-	if len(findings) == 0 {
+func (r *review) severityCounts() string {
+	if len(r.counts) == 0 {
 		return muted.Render("0 findings")
-	}
-	counts := map[model.Severity]int{}
-	for _, f := range findings {
-		counts[f.Severity]++
 	}
 	var parts []string
 	for _, s := range severities {
-		if counts[s] > 0 {
-			parts = append(parts, severityText(s)+muted.Render(fmt.Sprintf(" %d", counts[s])))
+		if n := r.counts[s]; n > 0 {
+			parts = append(parts, severityText(s)+muted.Render(fmt.Sprintf(" %d", n)))
 		}
 	}
 	return strings.Join(parts, muted.Render(" · "))
@@ -130,7 +126,7 @@ func (r *review) findingsScreen() (string, string, []key.Binding) {
 	result := r.report.Results[r.repository]
 	var header string
 	if !r.wide() {
-		header += severityCounts(result.Findings) + "\n"
+		header += r.severityCounts() + "\n"
 	}
 	if r.notice != "" {
 		header += warning.Render(ansi.Truncate(r.notice, r.queueWidth(), "…")) + "\n"
@@ -160,7 +156,7 @@ func (r *review) findingsScreen() (string, string, []key.Binding) {
 				label = "1 finding hidden by display options."
 			}
 			var hints []string
-			if r.minSeverity.Rank() > model.SeverityLow.Rank() {
+			if r.presentation.MinSeverity.Rank() > model.SeverityLow.Rank() {
 				hints = append(hints, "Press f to lower the minimum severity.")
 			}
 			if r.presentation.Detail != "all" {
@@ -212,17 +208,13 @@ func (r *review) sidebar(result model.RepoResult) string {
 		label("report"),
 		strong.Render(tailWithin(result.Target, width)),
 		statusBadge(result.DecisionStatus()),
-		severityCounts(result.Findings),
+		r.severityCounts(),
 		"",
 		label("severity"),
 	}
 	total := max(1, len(result.Findings))
-	counts := map[model.Severity]int{}
-	for _, f := range result.Findings {
-		counts[f.Severity]++
-	}
 	for _, s := range severities {
-		n := counts[s]
+		n := r.counts[s]
 		fill := 0
 		if n > 0 {
 			fill = max(1, n*14/total)
@@ -241,9 +233,9 @@ func (r *review) sidebar(result model.RepoResult) string {
 	if result.ScanMode != "" {
 		facts = append(facts, string(result.ScanMode)+" scan")
 	}
-	flagged, skipped := output.FlaggedFiles(result.Findings), len(result.Coverage.Skipped)
+	flagged, skipped, hit := r.coverageStats()
 	lines = append(lines, "", label("coverage"), coverage+muted.Render(" · "+strings.Join(facts, " · ")),
-		ticks(width, result.Coverage.FilesScanned, flagged, skipped, topSeverityColor(result.Findings)),
+		ticks(width, result.Coverage.FilesScanned, flagged, skipped, hit),
 		muted.Render(fmt.Sprintf("%d read · %d flagged · %d skipped", result.Coverage.FilesScanned, flagged, skipped)))
 
 	if f, ok := r.selectedFinding(); ok {
@@ -262,11 +254,17 @@ func (r *review) sidebar(result model.RepoResult) string {
 	return strings.Join(lines, "\n")
 }
 
-func topSeverityColor(findings []model.Finding) color.Color {
-	if s, ok := output.TopSeverity(findings); ok {
-		return severityColor(s)
+func (r *review) coverageStats() (flagged, skipped int, hit color.Color) {
+	result := r.report.Results[r.repository]
+	if r.flagged < 0 {
+		r.flagged = output.FlaggedFiles(result.Findings)
+		r.topSeverity, _ = output.TopSeverity(result.Findings)
 	}
-	return theme.accent
+	hit = theme.accent
+	if r.topSeverity != "" {
+		hit = severityColor(r.topSeverity)
+	}
+	return r.flagged, len(result.Coverage.Skipped), hit
 }
 
 func (r *review) rowDelegate() findingRows {
@@ -341,7 +339,7 @@ func pathAt(path string, line int) string {
 
 func (r *review) openFilters() tea.Cmd {
 	option := func(label string, value model.Severity) huh.Option[string] {
-		return huh.NewOption(label, string(value)).Selected(value == r.minSeverity)
+		return huh.NewOption(label, string(value)).Selected(value == r.presentation.MinSeverity)
 	}
 	field := huh.NewSelect[string]().Key("severity").Title("Minimum severity").
 		Description("Changes the list only. The verdict and exit code use every finding.").
@@ -366,7 +364,7 @@ func (r *review) updateFilters(msg tea.Msg) tea.Cmd {
 	_, cmd := r.filters.Update(msg)
 	switch r.filters.State {
 	case huh.StateCompleted:
-		r.minSeverity = model.Severity(r.filters.GetString("severity"))
+		r.presentation.MinSeverity = model.Severity(r.filters.GetString("severity"))
 		r.filters = nil
 		r.selectRepo(r.repository)
 		return nil

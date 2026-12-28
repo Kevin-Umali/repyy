@@ -23,7 +23,22 @@ func DefaultOptions() Options {
 	return Options{Detail: "review", MinSeverity: model.SeverityLow, MinConfidence: model.ConfidenceLow, GroupBy: "severity"}
 }
 
-// Write serializes a report in terminal, JSON, or SARIF form.
+// FormatBytes renders scanned bytes in binary units up to TiB.
+func FormatBytes(n int64) string {
+	const unit = 1024
+	if n < unit {
+		return fmt.Sprintf("%d B", n)
+	}
+	units := [...]string{"KiB", "MiB", "GiB", "TiB"}
+	value, i := float64(n)/unit, 0
+	for value >= unit && i < len(units)-1 {
+		value /= unit
+		i++
+	}
+	return fmt.Sprintf("%.1f %s", value, units[i])
+}
+
+// Write serializes a report in terminal, JSON, SARIF, or HTML form.
 func Write(w io.Writer, format string, report model.Report) error {
 	return WriteWithOptions(w, format, report, DefaultOptions())
 }

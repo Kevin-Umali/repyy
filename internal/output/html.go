@@ -9,6 +9,7 @@ import (
 	"html/template"
 	"io"
 	"net/url"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -59,7 +60,6 @@ type htmlFindingView struct {
 	model.Finding
 	Rule       scan.RuleInfo
 	Locations  []htmlLocationView
-	FilePaths  []string
 	SearchText string
 }
 
@@ -91,12 +91,7 @@ func htmlOut(w io.Writer, report model.Report) error {
 		ScriptHash:   base64.StdEncoding.EncodeToString(scriptHash[:]),
 		StyleHash:    base64.StdEncoding.EncodeToString(styleHash[:]),
 	}
-	if view.ToolCommit == "" {
-		view.ToolCommit = "unknown"
-	}
 	view.Intelligence.Version = displayText(view.Intelligence.Version)
-	view.Intelligence.Date = displayText(view.Intelligence.Date)
-	view.Intelligence.Source = displayText(view.Intelligence.Source)
 	categories, rules, files := map[string]bool{}, map[string]bool{}, map[string]bool{}
 	for _, repo := range report.Results {
 		repoView := htmlRepoView{
@@ -106,13 +101,14 @@ func htmlOut(w io.Writer, report model.Report) error {
 			VerdictClass:      strings.ToLower(strings.ReplaceAll(repo.DecisionStatus(), " ", "-")),
 			Reason:            htmlVerdictReason(repo),
 			FilesScanned:      repo.Coverage.FilesScanned,
-			BytesScanned:      formatHTMLBytes(repo.Coverage.BytesScanned),
+			BytesScanned:      FormatBytes(repo.Coverage.BytesScanned),
 			Duration:          formatHTMLDuration(repo.Duration),
 			Coverage:          repo.Coverage,
 			Counts:            map[string]int{},
 			ActionableCounts:  map[string]int{},
 			DispositionCounts: map[string]int{},
 			FindingCount:      len(repo.Findings),
+			Findings:          make([]htmlFindingView, 0, len(repo.Findings)),
 		}
 		if repo.ScanMode != "" {
 			repoView.ScanMode = displayText(string(repo.ScanMode))
@@ -172,24 +168,29 @@ func htmlOut(w io.Writer, report model.Report) error {
 			for index := range findingView.ContributingRuleIDs {
 				findingView.ContributingRuleIDs[index] = displayText(findingView.ContributingRuleIDs[index])
 			}
+			locations := finding.ReviewLocations()
+			findingView.Locations = make([]htmlLocationView, 0, len(locations))
 			searchParts := []string{findingView.RuleID, findingView.Category, findingView.Path, findingView.Message, findingView.Evidence, string(findingView.Disposition)}
-			locations := finding.Locations
-			if len(locations) == 0 {
-				locations = []model.Location{{Path: finding.Path, StartLine: finding.Line, Evidence: finding.Evidence}}
-			}
+			searchParts = slices.Grow(searchParts, 2*len(locations))
+			var paths []string
+			seen := map[string]bool{}
 			for _, location := range locations {
 				path := displayText(location.Path)
-				findingView.Locations = append(findingView.Locations, htmlLocationView{Label: formatLocation(location), Evidence: displayText(location.Evidence), Link: remoteSourceLink(repo.Source, location)})
-				findingView.FilePaths = appendUnique(findingView.FilePaths, path)
-				searchParts = append(searchParts, path, displayText(location.Evidence))
-				files[path] = true
+				evidence := displayText(location.Evidence)
+				findingView.Locations = append(findingView.Locations, htmlLocationView{Label: formatLocation(location), Evidence: evidence, Link: remoteSourceLink(repo.Source, location)})
+				searchParts = append(searchParts, path, evidence)
+				if !seen[path] {
+					seen[path] = true
+					paths = append(paths, path)
+				}
 			}
-			findingView.Path = strings.Join(findingView.FilePaths, "\n")
+			findingView.Path = strings.Join(paths, "\n")
 			findingView.SearchText = strings.ToLower(strings.Join(searchParts, " "))
 			repoView.Findings = append(repoView.Findings, findingView)
-			categories[displayText(finding.Category)] = true
-			rules[displayText(finding.RuleID)] = true
-			for _, path := range findingView.FilePaths {
+			categories[findingView.Category] = true
+			rules[findingView.RuleID] = true
+			for _, path := range paths {
+				files[path] = true
 				entry := fileCounts[path]
 				if entry == nil {
 					entry = &htmlFileView{Path: path, Severity: string(finding.Severity)}
@@ -201,6 +202,7 @@ func htmlOut(w io.Writer, report model.Report) error {
 				}
 			}
 		}
+		repoView.Files = make([]htmlFileView, 0, len(fileCounts))
 		for _, entry := range fileCounts {
 			repoView.Files = append(repoView.Files, *entry)
 		}
@@ -243,15 +245,6 @@ func sortedKeys(values map[string]bool) []string {
 	return keys
 }
 
-func appendUnique(values []string, value string) []string {
-	for _, existing := range values {
-		if existing == value {
-			return values
-		}
-	}
-	return append(values, value)
-}
-
 func truncateHTMLText(value string, limit int) string {
 	runes := []rune(value)
 	if len(runes) <= limit {
@@ -281,21 +274,6 @@ func formatHTMLDuration(duration time.Duration) string {
 		return duration.Round(time.Millisecond).String()
 	}
 	return duration.Round(time.Second).String()
-}
-
-func formatHTMLBytes(value int64) string {
-	const unit = int64(1024)
-	if value < unit {
-		return fmt.Sprintf("%d B", value)
-	}
-	number := float64(value)
-	for _, suffix := range []string{"KiB", "MiB", "GiB", "TiB"} {
-		number /= float64(unit)
-		if number < float64(unit) || suffix == "TiB" {
-			return fmt.Sprintf("%.1f %s", number, suffix)
-		}
-	}
-	return fmt.Sprintf("%d B", value)
 }
 
 func remoteSourceLink(source *model.SourceInfo, location model.Location) string {
@@ -347,7 +325,7 @@ func remoteSourceBase(source *model.SourceInfo) (string, string, bool) {
 			return "", "", false
 		}
 	}
-	if len(source.Revision) < 40 || len(source.Revision) > 64 {
+	if len(source.Revision) != 40 && len(source.Revision) != 64 {
 		return "", "", false
 	}
 	repositorySegments := strings.Split(strings.Trim(parsed.Path, "/"), "/")

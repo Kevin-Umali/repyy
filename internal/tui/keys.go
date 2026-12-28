@@ -30,10 +30,6 @@ var reviewKeys = reviewKeyMap{
 	Quit:      key.NewBinding(key.WithKeys("q", "ctrl+c"), key.WithHelp("q", "quit")),
 }
 
-func (k reviewKeyMap) ShortHelp() []key.Binding {
-	return []key.Binding{k.Open, k.Search, k.Filter, k.Handoff, k.Help, k.Quit}
-}
-
 func (k reviewKeyMap) FullHelp() [][]key.Binding {
 	return [][]key.Binding{
 		{k.Move, k.Open, k.Step, k.Search, k.Filter},

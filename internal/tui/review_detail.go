@@ -10,7 +10,6 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/Kevin-Umali/repyy/internal/model"
-	"github.com/Kevin-Umali/repyy/internal/output"
 )
 
 func (r *review) openReader(view pane, body string) {
@@ -53,11 +52,7 @@ func (r *review) showDetail(f model.Finding) {
 func (r *review) showLocations(f model.Finding) {
 	root := tree.Root(f.RuleID)
 	files := make(map[string]*tree.Node)
-	locations := f.Locations
-	if len(locations) == 0 {
-		locations = []model.Location{{Path: f.Path, StartLine: f.Line, Evidence: f.Evidence}}
-	}
-	for _, location := range locations {
+	for _, location := range f.ReviewLocations() {
 		file := files[location.Path]
 		if file == nil {
 			file = tree.Root(location.Path)
@@ -93,8 +88,8 @@ func (r *review) showCoverage() {
 	if result.ScanMode != "" {
 		body += muted.Render(" · " + string(result.ScanMode) + " scan")
 	}
-	flagged, skipped, hit := output.FlaggedFiles(result.Findings), len(result.Coverage.Skipped), topSeverityColor(result.Findings)
-	body += section("what was read") + ticks(min(64, r.detail.Width()), result.Coverage.FilesScanned, flagged, skipped, hit) + "\n" +
+	flagged, skipped, hit := r.coverageStats()
+	body += section("what was read") + ticks(r.detail.Width(), result.Coverage.FilesScanned, flagged, skipped, hit) + "\n" +
 		tickLegend(result.Coverage.FilesScanned, flagged, skipped, hit)
 	if result.Error != "" {
 		body += section("scan error") + lipgloss.NewStyle().Foreground(theme.critical).Render(result.Error)

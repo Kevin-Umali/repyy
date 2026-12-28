@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/Kevin-Umali/repyy/internal/model"
 	"github.com/Kevin-Umali/repyy/internal/output"
@@ -112,16 +113,14 @@ func rule(total, left, width int, join string, junctions ...int) string {
 func labeledRule(total, left, width int, join string, junctions []int, start, end string) string {
 	base := ruleRunes(total, left, width, join, junctions)
 	from := left + 1
-	startW, endW := lipgloss.Width(start), lipgloss.Width(end)
+	start = ansi.Truncate(start, width-4, "…")
+	mid := from + lipgloss.Width(start) + 2
+	endW := lipgloss.Width(end)
 	to := left + width - 1 - endW
-	if from+startW+2 > to {
-		end, endW, to = "", 0, left+width-1
-	}
 	var b strings.Builder
 	b.WriteString(divider.Render(string(base[:from])))
 	b.WriteString(" " + start + " ")
-	mid := from + startW + 2
-	if endW > 0 {
+	if endW > 0 && mid < to {
 		b.WriteString(divider.Render(string(base[mid : to-1])))
 		b.WriteString(" " + end + " ")
 		b.WriteString(divider.Render(string(base[to+endW+1:])))

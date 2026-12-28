@@ -43,12 +43,14 @@ type review struct {
 	presentation output.Options
 	notice       string
 	readerText   string
-	minSeverity  model.Severity
 	pane         pane
 	repository   int
 	width        int
 	height       int
 	fixes        int
+	counts       map[model.Severity]int
+	flagged      int
+	topSeverity  model.Severity
 	flash        string
 	handoffFrom  pane
 
@@ -99,7 +101,7 @@ func newReview(report model.Report, opts Options) review {
 	detail := viewport.New()
 	detail.SoftWrap = true
 	r := review{
-		report: report, presentation: opts.Presentation, minSeverity: opts.Presentation.MinSeverity, notice: output.SanitizeSourceText(opts.Notice),
+		report: report, presentation: opts.Presentation, notice: output.SanitizeSourceText(opts.Notice),
 		findings: findings, repos: repos, pages: paginator.New(), detail: detail, notes: notes,
 	}
 	r.pages.Type = paginator.Arabic
@@ -113,15 +115,16 @@ func newReview(report model.Report, opts Options) review {
 func (r *review) selectRepo(index int) {
 	r.repository = index
 	result := r.report.Results[index]
+	r.flagged = -1 // Count distinct paths only when the sidebar or coverage tab needs them.
+	r.counts = make(map[model.Severity]int)
 	r.fixes = 0
 	for _, f := range result.Findings {
+		r.counts[f.Severity]++
 		if f.Remediation != "" && f.Disposition != model.DispositionInformational {
 			r.fixes++
 		}
 	}
-	presentation := r.presentation
-	presentation.MinSeverity = r.minSeverity
-	visible := output.ReviewFindings(result.Findings, presentation)
+	visible := output.ReviewFindings(result.Findings, r.presentation)
 	items := make([]list.Item, 0, len(visible))
 	for _, f := range visible {
 		items = append(items, findingItem{f})
