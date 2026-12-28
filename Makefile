@@ -3,7 +3,7 @@ BENCH_DIR ?= $(or $(XDG_CACHE_HOME),$(HOME)/.cache)/repyy/bench
 GO_DIRS := cmd internal test
 ASTRO_TARGETS := site-dev site-check site-build site-preview
 # x-release-please-start-version
-VERSION ?= 0.10.1
+VERSION ?= 0.10.2
 # x-release-please-end
 
 .PHONY: build test check bench bench-noise security intel install clean $(ASTRO_TARGETS) site-format
