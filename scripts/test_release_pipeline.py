@@ -225,15 +225,22 @@ elif sys.argv[1:3] == ["release", "download"]:
         )
 
     def test_downloads_existing_asset_without_digest_to_compare(self):
-        result, calls = self.run_cli(
-            {
-                "draft": True,
-                "assets": [{"name": "checksums.txt", "digest": None}],
-                "download": "hello",
-            }
-        )
+        payload = "record\n" * 10000
+        (self.public / "checksums.txt").write_text(payload)
+        state = {
+            "draft": True,
+            "assets": [{"name": "checksums.txt", "digest": None}],
+            "download": payload,
+        }
+        result, calls = self.run_cli(state)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual([c[:2] for c in calls][1:], [["release", "download"]])
+
+        state["download"] = payload + "extra"
+        result, calls = self.run_cli(state)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Asset differs: checksums.txt", result.stderr)
+        self.assertFalse(any(call[:2] == ["release", "upload"] for call in calls))
 
     def test_draft_uploads_only_missing_asset(self):
         (self.public / "release.json").write_text("record")

@@ -95,13 +95,21 @@ def check_ci(args):
     print(str(passed).lower())
 
 
+def file_digest(path):
+    digest = hashlib.sha256()
+    with path.open("rb") as source:
+        while chunk := source.read(64 * 1024):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
 def file_hashes(directory):
     files = {}
     for path in directory.iterdir():
         if path.is_symlink() or not path.is_file():
             raise ValueError(f"Release assets must be regular files: {path}")
         if path.name != "release.json":
-            files[path.name] = hashlib.sha256(path.read_bytes()).hexdigest()
+            files[path.name] = file_digest(path)
     required = {
         "checksums.txt",
         "repyy-sandbox-image.txt",
@@ -181,7 +189,7 @@ def upload_assets(args):
         raise ValueError("Release contains unexpected or duplicate assets")
     missing = []
     for path in paths:
-        digest = "sha256:" + hashlib.sha256(path.read_bytes()).hexdigest()
+        digest = "sha256:" + file_digest(path)
         if path.name in assets:
             remote_digest = assets[path.name].get("digest")
             if not isinstance(remote_digest, str) or not re.fullmatch(
@@ -203,12 +211,7 @@ def upload_assets(args):
                         ],
                         check=True,
                     )
-                    remote_digest = (
-                        "sha256:"
-                        + hashlib.sha256(
-                            (Path(directory) / path.name).read_bytes()
-                        ).hexdigest()
-                    )
+                    remote_digest = "sha256:" + file_digest(Path(directory) / path.name)
             if remote_digest != digest:
                 raise ValueError(f"Asset differs: {path.name}")
             print(f"Already uploaded {path.name}")
