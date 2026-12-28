@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"github.com/Kevin-Umali/repyy/internal/config"
 	"github.com/Kevin-Umali/repyy/internal/intel"
+	"github.com/Kevin-Umali/repyy/internal/redact"
 	"github.com/Kevin-Umali/repyy/internal/scan"
 	"io"
 	"sort"
@@ -20,7 +21,7 @@ func runIntel(args []string, stdout io.Writer) (int, error) {
 		return 2, err
 	}
 	if len(args) == 0 {
-		return 3, errors.New("usage: repyy intel status [--format terminal|json] | update | rollback")
+		return 3, errors.New("usage: repyy intel status [--format terminal|json] | update | rollback | export")
 	}
 	switch args[0] {
 	case "status":
@@ -32,6 +33,8 @@ func runIntel(args []string, stdout io.Writer) (int, error) {
 		}
 		status := store.Inspect(time.Now().UTC())
 		if format == "json" {
+			status.CacheDirectory = redact.Text(status.CacheDirectory)
+			status.Warning = redact.Text(status.Warning)
 			return encodeJSON(stdout, status)
 		}
 		if format != "terminal" {
@@ -85,7 +88,7 @@ func printIntelStatus(stdout io.Writer, status intel.Status) {
 	}
 	fmt.Fprintf(stdout, "intelligence %s (%s) — %s, %s, verified; %d packages, %d hashes\n", status.SnapshotVersion, status.SnapshotDate, status.Source, freshness, status.Packages, status.FileHashes)
 	if status.Warning != "" {
-		fmt.Fprintf(stdout, "warning: %s\n", status.Warning)
+		fmt.Fprintf(stdout, "warning: %s\n", redact.Text(status.Warning))
 	}
 }
 

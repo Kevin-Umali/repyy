@@ -3,6 +3,8 @@ package app
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
+	"math"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -55,6 +57,12 @@ func TestReportConvertsLegacyJSONToSelfContainedHTML(t *testing.T) {
 			t.Fatalf("report mode = %o, want 600", info.Mode().Perm())
 		}
 	}
+
+	var stdout bytes.Buffer
+	code, err = Run([]string{"report", input, "--output", filepath.Join(root, "missing", "report.html")}, &stdout, &bytes.Buffer{}, "test")
+	if code != 2 || !errors.Is(err, os.ErrNotExist) || stdout.Len() != 0 {
+		t.Fatalf("missing output directory: code=%d err=%v output=%q", code, err, stdout.String())
+	}
 }
 
 func TestReportRejectsForgedVerdictAndPreservesExitPolicy(t *testing.T) {
@@ -80,14 +88,64 @@ func TestReportRejectsForgedVerdictAndPreservesExitPolicy(t *testing.T) {
 	if code, err, output := run(); code != 3 || err == nil || !strings.Contains(err.Error(), "verdict") || output != "" {
 		t.Fatalf("forged clean verdict: code=%d err=%v output=%q", code, err, output)
 	}
+	report.Results[0].Verdict = "token=inert-verdict"
+	if code, err, _ := run(); code != 3 || err == nil || strings.Contains(err.Error(), "inert-verdict") {
+		t.Fatal("invalid verdict must be rejected without disclosing its contents")
+	}
 	report.Results[0].Verdict = model.VerdictReview
 	if code, err, output := run(); code != 1 || err != nil || !strings.Contains(output, "REVIEW REQUIRED") {
 		t.Fatalf("high finding: code=%d err=%v output=%q", code, err, output)
 	}
+	finding := &report.Results[0].Findings[0]
+	finding.Severity, finding.Confidence = "HIGH", "High"
+	if code, err, output := run(); code != 1 || err != nil || !strings.Contains(output, "high 1") || !strings.Contains(output, "HIGH · HIGH") {
+		t.Errorf("mixed case high finding: code=%d err=%v output=%q", code, err, output)
+	}
+	finding.Severity, finding.Context = "Critical", "executable"
+	report.Results[0].Verdict = model.VerdictDoNotRun
+	if code, err, output := run(); code != 1 || err != nil || !strings.Contains(output, "critical 1") {
+		t.Errorf("mixed case critical finding: code=%d err=%v output=%q", code, err, output)
+	}
+	finding.Severity, finding.Confidence = model.SeverityHigh, model.ConfidenceHigh
 	report.Results[0].Coverage.Complete = false
 	report.Results[0].Verdict = model.VerdictIncomplete
 	if code, err, output := run(); code != 2 || err != nil || !strings.Contains(output, "SCAN INCOMPLETE") {
 		t.Fatalf("incomplete report: code=%d err=%v output=%q", code, err, output)
+	}
+	report.Results[0].Error = "cannot read fixture"
+	if code, err, output := run(); code != 2 || err != nil || !strings.Contains(output, report.Results[0].Error) {
+		t.Fatalf("scan error: code=%d err=%v output=%q", code, err, output)
+	}
+	report.Results[0].Coverage.Complete = true
+	if code, err, output := run(); code != 3 || err == nil || output != "" {
+		t.Fatalf("complete coverage with scan error: code=%d err=%v output=%q", code, err, output)
+	}
+}
+
+func TestReportRejectsMissingResultsAndImpossibleCounts(t *testing.T) {
+	t.Parallel()
+	for _, result := range [][]model.RepoResult{
+		nil, {},
+		{{Verdict: model.VerdictNoFindings, Coverage: model.Coverage{Complete: true, FilesScanned: -1}}},
+		{{Verdict: model.VerdictNoFindings, Coverage: model.Coverage{Complete: true, BytesScanned: -1}}},
+		{{Verdict: model.VerdictNoFindings, Coverage: model.Coverage{Complete: true}, Duration: -1}},
+	} {
+		if err := normalizeAndValidateReport(&model.Report{SchemaVersion: "1", Results: result}); err == nil {
+			t.Errorf("accepted invalid results %+v", result)
+		}
+	}
+	finding := model.Finding{RuleID: "TEST-001", Path: "main.js", Severity: model.SeverityHigh, Confidence: model.ConfidenceHigh}
+	report := model.Report{SchemaVersion: "1", Results: []model.RepoResult{{
+		Verdict: model.VerdictReview, Coverage: model.Coverage{Complete: true}, Findings: []model.Finding{finding},
+	}}}
+	f := &report.Results[0].Findings[0]
+	f.Line = -1
+	if err := normalizeAndValidateReport(&report); err == nil {
+		t.Error("accepted a negative legacy line number")
+	}
+	f.Line, f.Locations, f.LocationsOmitted = 0, []model.Location{{Path: "main.js"}}, math.MaxInt
+	if err := normalizeAndValidateReport(&report); err == nil {
+		t.Error("accepted an overflowing total of recorded and omitted locations")
 	}
 }
 
@@ -111,8 +169,11 @@ func TestReportConversionRedactsSourceDerivedMessage(t *testing.T) {
 	for _, format := range []string{"html", "sarif", "terminal"} {
 		var stdout bytes.Buffer
 		code, err := Run([]string{"report", input, "--format", format}, &stdout, &bytes.Buffer{}, "test")
-		if err != nil || code != 1 || strings.Contains(stdout.String(), token) || !strings.Contains(stdout.String(), "REDACTED") {
-			t.Fatalf("%s conversion leaked source text: code=%d err=%v output=%s", format, code, err, stdout.String())
+		if err != nil || code != 1 {
+			t.Fatalf("%s conversion: code=%d err=%v, want exit 1", format, code, err)
+		}
+		if strings.Contains(stdout.String(), token) || !strings.Contains(stdout.String(), "REDACTED") {
+			t.Fatalf("%s conversion did not redact source text", format)
 		}
 	}
 }
@@ -151,6 +212,12 @@ func TestReportRejectsInvalidInput(t *testing.T) {
 	}
 	if code, err := Run([]string{"report", malformed}, &bytes.Buffer{}, &bytes.Buffer{}, "test"); code != 3 || err == nil || !strings.Contains(err.Error(), "invalid report JSON") {
 		t.Fatalf("malformed input: code=%d err=%v", code, err)
+	}
+	if err := os.WriteFile(malformed, []byte(`{"generated_at":"token=inert-timestamp"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if code, err := Run([]string{"report", malformed}, &bytes.Buffer{}, &bytes.Buffer{}, "test"); code != 3 || err == nil || strings.Contains(err.Error(), "inert-timestamp") {
+		t.Error("invalid report timestamp was accepted or echoed in the error")
 	}
 	oversized := filepath.Join(root, "oversized.json")
 	file, err := os.Create(oversized)

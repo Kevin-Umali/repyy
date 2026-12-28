@@ -3,7 +3,6 @@ package app
 import (
 	"errors"
 	"flag"
-	"fmt"
 	"github.com/Kevin-Umali/repyy/internal/intel"
 	"github.com/Kevin-Umali/repyy/internal/model"
 	"github.com/Kevin-Umali/repyy/internal/scan"
@@ -32,12 +31,12 @@ func parseScanArgs(args []string) (scanArgs, error) {
 	o := scanArgs{format: "terminal", jobs: 4, history: "1", failOn: "high", detail: "review", progress: "auto", color: "auto", minSeverity: "low", minConfidence: "low", groupBy: "severity", profile: scan.ProfileBalanced, timeout: 10 * time.Minute, limits: scan.DefaultLimits()}
 	fs := flag.NewFlagSet("scan", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
-	fs.StringVar(&o.file, "file", "", "")
+	pathFlag(fs, "file", &o.file)
 	fs.StringVar(&o.format, "format", o.format, "")
-	fs.StringVar(&o.output, "output", "", "")
+	pathFlag(fs, "output", &o.output)
 	fs.IntVar(&o.jobs, "jobs", o.jobs, "")
-	fs.StringVar(&o.config, "config", "", "")
-	fs.StringVar(&o.cacheDir, "cache-dir", "", "")
+	pathFlag(fs, "config", &o.config)
+	pathFlag(fs, "cache-dir", &o.cacheDir)
 	fs.BoolVar(&o.includeDeps, "include-dependencies", false, "")
 	fs.StringVar(&o.history, "history", o.history, "")
 	fs.BoolVar(&o.keep, "keep-workdir", false, "")
@@ -54,25 +53,8 @@ func parseScanArgs(args []string) (scanArgs, error) {
 	fs.StringVar(&o.minSeverity, "min-severity", o.minSeverity, "")
 	fs.StringVar(&o.minConfidence, "min-confidence", o.minConfidence, "")
 	fs.StringVar(&o.groupBy, "group-by", o.groupBy, "")
-	// Permit flags before or after targets by separating known value and boolean flags.
-	var flagArgs []string
-	for i := 0; i < len(args); i++ {
-		a := args[i]
-		if !strings.HasPrefix(a, "-") {
-			o.targets = append(o.targets, a)
-			continue
-		}
-		flagArgs = append(flagArgs, a)
-		if strings.Contains(a, "=") || a == "--include-dependencies" || a == "--keep-workdir" || a == "--registry-check" {
-			continue
-		}
-		if i+1 >= len(args) {
-			return o, fmt.Errorf("missing value for %s", a)
-		}
-		i++
-		flagArgs = append(flagArgs, args[i])
-	}
-	if err := fs.Parse(flagArgs); err != nil {
+	var err error
+	if o.targets, err = parseOptions(fs, args); err != nil {
 		return o, err
 	}
 	o.formatSet = flagWasSet(fs, "format")

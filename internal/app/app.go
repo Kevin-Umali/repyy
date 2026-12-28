@@ -2,6 +2,7 @@
 package app
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"flag"
@@ -32,6 +33,7 @@ Usage:
   repyy intel status [--format terminal|json]
   repyy intel update
   repyy intel rollback
+  repyy intel export
   repyy version
 
 Scan options:
@@ -86,27 +88,36 @@ func Run(args []string, stdout, stderr io.Writer, version string) (int, error) {
 		return 3, nil
 	}
 	switch args[0] {
-	case "help", "--help", "-h":
-		fmt.Fprint(stdout, usage)
-		return 0, nil
-	case "version", "--version":
-		buildinfo.Write(stdout, version, scan.BuiltinRulesVersion)
-		return 0, nil
-	case "rules":
-		return runRules(args[1:], stdout)
 	case "report":
 		return runReport(args[1:], stdout)
-	case "intel":
-		return runIntel(args[1:], stdout)
 	case "scan":
 		return runScan(args[1:], stdout, stderr, version)
 	case "guard":
 		return runGuard(args[1:], os.Stdin, stdout, stderr, version)
 	case "mcp":
 		return runMCP(args[1:], os.Stdin, stdout, version)
+	}
+	// One-shot text commands can check all formatting writes at Flush.
+	// Interactive commands and stdio protocols need their original streams.
+	out := bufio.NewWriter(stdout)
+	var code int
+	var err error
+	switch args[0] {
+	case "help", "--help", "-h":
+		fmt.Fprint(out, usage)
+	case "version", "--version":
+		buildinfo.Write(out, version, scan.BuiltinRulesVersion)
+	case "rules":
+		code, err = runRules(args[1:], out)
+	case "intel":
+		code, err = runIntel(args[1:], out)
 	default:
 		return 3, fmt.Errorf("unknown command %q; use 'repyy help'", args[0])
 	}
+	if writeErr := out.Flush(); writeErr != nil {
+		return 2, writeErr
+	}
+	return code, err
 }
 
 func flagWasSet(fs *flag.FlagSet, name string) bool {
@@ -117,6 +128,47 @@ func flagWasSet(fs *flag.FlagSet, name string) bool {
 		}
 	})
 	return found
+}
+
+// parseOptions allows flags between targets, while keeping flag values and
+// everything after -- literal. Use the flag definitions to recognize booleans.
+func parseOptions(fs *flag.FlagSet, args []string) ([]string, error) {
+	var options, inputs []string
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		if arg == "--" {
+			inputs = append(inputs, args[i+1:]...)
+			break
+		}
+		if arg == "-" || !strings.HasPrefix(arg, "-") {
+			inputs = append(inputs, arg)
+			continue
+		}
+		options = append(options, arg)
+		if strings.Contains(arg, "=") || i+1 == len(args) {
+			continue
+		}
+		f := fs.Lookup(strings.TrimLeft(arg, "-"))
+		if f == nil {
+			break // Let Parse report the unknown flag.
+		}
+		if b, ok := f.Value.(interface{ IsBoolFlag() bool }); ok && b.IsBoolFlag() {
+			continue
+		}
+		i++
+		options = append(options, args[i])
+	}
+	return inputs, fs.Parse(options)
+}
+
+func pathFlag(fs *flag.FlagSet, name string, dst *string) {
+	fs.Func(name, "", func(path string) error {
+		if path == "" {
+			return errors.New("path must not be empty")
+		}
+		*dst = path
+		return nil
+	})
 }
 
 func defaultInteractive(stdout io.Writer) bool {
@@ -137,7 +189,7 @@ func runHome(stdout io.Writer, version string) (int, error) {
 	if err != nil {
 		return 3, err
 	}
-	presentation, err := presentationOptions(opts.detail, opts.minSeverity, opts.minConfidence, opts.groupBy, opts.color, stdout)
+	presentation, err := presentationOptions(opts.detail, opts.minSeverity, opts.minConfidence, opts.groupBy, opts.color, opts.output, stdout)
 	if err != nil {
 		return 3, err
 	}

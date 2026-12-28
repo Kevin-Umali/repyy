@@ -52,14 +52,15 @@ type wrapperOptions struct {
 	short    string          // short options that take a value
 	long     map[string]bool // long options that take a value
 	operands int             // operands before the command, such as timeout's DURATION
+	chdir    string          // short form of --chdir, where supported
 	split    map[string]bool // options whose value is itself a command line (env -S)
 	stdin    bool            // the command's trailing arguments come from stdin (xargs)
 }
 
 var commandWrappers = map[string]wrapperOptions{
-	"sudo":    {short: "CDRTUghprtu", long: set("--chdir", "--chroot", "--close-from", "--command-timeout", "--group", "--host", "--other-user", "--prompt", "--role", "--type", "--user")},
+	"sudo":    {short: "CDRTUghprtu", chdir: "-D", long: set("--chdir", "--chroot", "--close-from", "--command-timeout", "--group", "--host", "--other-user", "--prompt", "--role", "--type", "--user")},
 	"doas":    {short: "Cu"},
-	"env":     {short: "CSu", long: set("--chdir", "--split-string", "--unset"), split: set("-S", "--split-string")},
+	"env":     {short: "CSu", chdir: "-C", long: set("--chdir", "--split-string", "--unset"), split: set("-S", "--split-string")},
 	"timeout": {short: "ks", long: set("--kill-after", "--signal"), operands: 1},
 	"nice":    {short: "n", long: set("--adjustment")},
 	"nohup":   {},
@@ -100,38 +101,55 @@ func gateTargets(command, cwd string) []gateTarget {
 			}
 		}
 	}
-	for _, words := range shellSegments(command) {
-		words, fromStdin := stripWrappers(words)
+	var previous string
+	check := func(words []string) {
+		words, dir, fromStdin := stripWrappers(words, cwd)
 		if len(words) == 0 {
-			continue
+			return
 		}
 		program := filepath.Base(words[0])
 		if program == "cd" {
-			if len(words) > 1 && !strings.HasPrefix(words[1], "-") {
-				cwd = resolvePath(words[1], cwd)
+			if dirs := positionals(words[1:], nil); len(dirs) > 0 {
+				if dirs[0] != "-" {
+					previous, cwd = cwd, resolvePath(dirs[0], dir)
+				} else if previous != "" {
+					previous, cwd = cwd, previous
+				}
 			}
-			continue
+			return
 		}
 		if shells[program] {
 			if nested, ok := shellCommandString(words[1:]); ok {
-				add(gateTargets(nested, cwd))
+				add(gateTargets(nested, dir))
 			}
-			continue
+			return
 		}
 		handler := gateHandlers[program]
 		if handler == nil {
-			continue
+			return
 		}
 		if !fromStdin {
-			add(handler(words[1:], cwd))
-			continue
+			add(handler(words[1:], dir))
+			return
 		}
-		targets := handler(append(words[1:len(words):len(words)], xargsInput), cwd)
+		targets := handler(append(words[1:len(words):len(words)], xargsInput), dir)
 		for i := range targets {
 			targets[i].Target, targets[i].Unverifiable = "(stdin)", stdinUnverifiable
 		}
 		add(targets)
 	}
+	// A parenthesized subshell inherits the caller's working directories
+	// but cannot change them after it exits.
+	type directories struct{ current, previous string }
+	var parents []directories
+	walkShell(command, check, func(enter bool) {
+		if enter {
+			parents = append(parents, directories{cwd, previous})
+		} else if n := len(parents); n > 0 {
+			cwd, previous = parents[n-1].current, parents[n-1].previous
+			parents = parents[:n-1]
+		}
+	})
 	return out
 }
 
@@ -166,9 +184,9 @@ func shellCommandString(args []string) (string, bool) {
 }
 
 // stripWrappers removes leading environment assignments and command wrappers
-// with their options. fromStdin reports an xargs wrapper, whose command gets
-// more arguments from stdin.
-func stripWrappers(words []string) (rest []string, fromStdin bool) {
+// with their options. Directory changes here apply only to the wrapped
+// command. fromStdin reports an xargs wrapper.
+func stripWrappers(words []string, cwd string) (rest []string, dir string, fromStdin bool) {
 	for len(words) > 0 {
 		if isEnvAssignment(words[0]) {
 			words = words[1:]
@@ -179,12 +197,12 @@ func stripWrappers(words []string) (rest []string, fromStdin bool) {
 			break
 		}
 		fromStdin = fromStdin || wrapper.stdin
-		words = wrapper.skip(words[1:])
+		words, cwd = wrapper.skip(words[1:], cwd)
 	}
-	return words, fromStdin
+	return words, cwd, fromStdin
 }
 
-func (w wrapperOptions) skip(args []string) []string {
+func (w wrapperOptions) skip(args []string, cwd string) ([]string, string) {
 	var prefix []string
 	for len(args) > 0 {
 		a := args[0]
@@ -213,6 +231,9 @@ func (w wrapperOptions) skip(args []string) []string {
 		if !hasValue && len(args) > 0 {
 			value, args = args[0], args[1:]
 		}
+		if w.chdir != "" && (name == w.chdir || name == "--chdir") {
+			cwd = resolvePath(value, cwd)
+		}
 		if w.split[name] {
 			for _, segment := range shellSegments(value) {
 				prefix = append(prefix, segment...)
@@ -220,7 +241,7 @@ func (w wrapperOptions) skip(args []string) []string {
 		}
 	}
 	args = args[min(w.operands, len(args)):]
-	return append(prefix, args...)
+	return append(prefix, args...), cwd
 }
 
 func isEnvAssignment(word string) bool {
@@ -236,11 +257,15 @@ func isEnvAssignment(word string) bool {
 	return true
 }
 
-// shellSegments splits a command line into simple commands at control
-// operators and tokenizes each with POSIX-style quoting. Unterminated quotes
-// consume the rest of the input as one word.
 func shellSegments(command string) [][]string {
 	var segments [][]string
+	walkShell(command, func(words []string) { segments = append(segments, words) }, nil)
+	return segments
+}
+
+// walkShell visits simple commands and unquoted subshell boundaries in order.
+// Unterminated quotes consume the rest of the input as one word.
+func walkShell(command string, visit func([]string), subshell func(enter bool)) {
 	var words []string
 	var word strings.Builder
 	inWord := false
@@ -254,7 +279,7 @@ func shellSegments(command string) [][]string {
 	flushSegment := func() {
 		flushWord()
 		if len(words) > 0 {
-			segments = append(segments, words)
+			visit(words)
 		}
 		words = nil
 	}
@@ -289,6 +314,9 @@ func shellSegments(command string) [][]string {
 			flushWord()
 		case c == '\n' || c == ';' || c == '&' || c == '|' || c == '(' || c == ')':
 			flushSegment()
+			if subshell != nil && (c == '(' || c == ')') {
+				subshell(c == '(')
+			}
 		case c == '#' && !inWord:
 			for i < len(command) && command[i] != '\n' {
 				i++
@@ -300,7 +328,6 @@ func shellSegments(command string) [][]string {
 		}
 	}
 	flushSegment()
-	return segments
 }
 
 func resolvePath(path, cwd string) string {
@@ -344,23 +371,38 @@ func positionals(args []string, valueFlags map[string]bool) []string {
 	return out
 }
 
-// flagValue returns the last value given for any of names, accepting both
-// "--name value" and "--name=value".
-func flagValue(args []string, names ...string) (string, bool) {
-	value, found := "", false
-	for i, a := range args {
+// flagValues preserves repeatable options such as pip -e and compose -f.
+// A short option can also take an attached value, as in -rrequirements.txt.
+func flagValues(args []string, names ...string) []string {
+	var values []string
+	for i := 0; i < len(args); i++ {
+		a := args[i]
 		if a == "--" {
 			break
 		}
 		for _, name := range names {
 			if a == name && i+1 < len(args) {
-				value, found = args[i+1], true
+				i++
+				values = append(values, args[i])
 			} else if v, ok := strings.CutPrefix(a, name+"="); ok {
-				value, found = v, true
+				values = append(values, v)
+			} else if len(name) == 2 && len(a) > 2 && strings.HasPrefix(a, name) {
+				values = append(values, a[2:])
+			} else {
+				continue
 			}
+			break
 		}
 	}
-	return value, found
+	return values
+}
+
+func flagValue(args []string, names ...string) (string, bool) {
+	values := flagValues(args, names...)
+	if len(values) == 0 {
+		return "", false
+	}
+	return values[len(values)-1], true
 }
 
 func hasFlag(args []string, names ...string) bool {
@@ -508,23 +550,36 @@ func pipGate(args []string, cwd string) []gateTarget {
 		return nil
 	}
 	var out []gateTarget
-	paths := words[1:]
-	if editable, ok := flagValue(args, "-e", "--editable"); ok {
-		paths = append(paths, editable)
-	}
-	for _, p := range paths {
-		if isLocalPathArg(p) {
-			out = append(out, gateTarget{Kind: gateInstall, Trigger: "pip install", Target: resolvePath(p, cwd)})
+	paths := append(words[1:], flagValues(args, "-e", "--editable")...)
+	for i, p := range paths {
+		if isRemoteURL(p) {
+			continue
 		}
+		// In .[dev] or project[dev], the extras are not part of the path.
+		if bracket := strings.LastIndexByte(p, '['); bracket > 0 && strings.HasSuffix(p, "]") {
+			p = p[:bracket]
+		}
+		dir := resolvePath(p, cwd)
+		if !isLocalPathArg(p) {
+			// pip treats a bare name as a package unless it is editable.
+			if i < len(words)-1 && !strings.Contains(filepath.ToSlash(p), "/") {
+				continue
+			}
+			if info, err := os.Stat(dir); err != nil || !info.IsDir() {
+				continue
+			}
+		}
+		out = append(out, gateTarget{Kind: gateInstall, Trigger: "pip install", Target: dir})
 	}
-	if _, ok := flagValue(args, "-r", "--requirement"); ok && len(out) == 0 {
+	if _, ok := flagValue(args, "-r", "--requirement"); ok {
 		out = append(out, gateTarget{Kind: gateInstall, Trigger: "pip install -r", Target: cwd})
 	}
 	return out
 }
 
 func isLocalPathArg(p string) bool {
-	return p == "." || p == ".." || strings.HasPrefix(p, "./") || strings.HasPrefix(p, "../") || strings.HasPrefix(p, "/") || strings.HasPrefix(p, "~/")
+	p = filepath.ToSlash(p)
+	return p == "." || p == ".." || filepath.IsAbs(p) || strings.HasPrefix(p, "./") || strings.HasPrefix(p, "../") || strings.HasPrefix(p, "/") || strings.HasPrefix(p, "~/")
 }
 
 func pythonGate(args []string, cwd string) []gateTarget {
@@ -588,13 +643,23 @@ func composeGate(trigger string) func([]string, string) []gateTarget {
 		if len(words) == 0 || (words[0] != "up" && words[0] != "run" && words[0] != "build") {
 			return nil
 		}
-		dir := cwd
-		if file, ok := flagValue(args, "-f", "--file"); ok {
-			dir = filepath.Dir(resolvePath(file, cwd))
+		var targets []gateTarget
+		add := func(dir string) {
+			targets = append(targets, gateTarget{Kind: gateCompose, Trigger: trigger + " " + words[0], Target: dir})
+		}
+		for _, file := range flagValues(args, "-f", "--file") {
+			if file == "-" {
+				targets = append(targets, gateTarget{Kind: gateCompose, Trigger: trigger + " " + words[0], Target: "(stdin)", Unverifiable: "the compose file is supplied on stdin"})
+				continue
+			}
+			add(filepath.Dir(resolvePath(file, cwd)))
 		}
 		if project, ok := flagValue(args, "--project-directory"); ok {
-			dir = resolvePath(project, cwd)
+			add(resolvePath(project, cwd))
 		}
-		return []gateTarget{{Kind: gateCompose, Trigger: trigger + " " + words[0], Target: dir}}
+		if len(targets) == 0 {
+			add(cwd)
+		}
+		return targets
 	}
 }
