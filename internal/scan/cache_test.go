@@ -107,6 +107,8 @@ func TestCacheRuleIntelligenceProfileAndLimitIdentity(t *testing.T) {
 	root, dir := t.TempDir(), filepath.Join(t.TempDir(), "cache")
 	body := "console.log('cache-marker');\n"
 	writeFixture(t, root, "tool.js", body)
+	// Keep this capability separate from the known hash below so its severity changes with the profile.
+	writeFixture(t, root, "worker.js", "spawn(tool, args);\n")
 	base := Options{CacheDir: dir}
 	assertCachedScan(t, root, base)
 	rule := Rule{ID: "CUSTOM-CACHE", Category: "custom", Severity: model.SeverityHigh, Confidence: model.ConfidenceHigh, Description: "new custom rule", Pattern: "cache-marker"}
@@ -177,7 +179,9 @@ func TestCacheArchiveMetadataAndIncompleteNeverReused(t *testing.T) {
 	assertCachedScan(t, root, options)
 	writeArchive(0o755, false)
 	assertCachedScan(t, root, options)
-	writeFixture(t, root, "tool.js", "eval(value);")
+	// A complete sibling can exceed the report detail limit and still be reusable.
+	toolBody := strings.Repeat("eval(value); eval(other);\n", maxLocationsPerFinding+5)
+	writeFixture(t, root, "tool.js", toolBody)
 	writeArchive(0o755, true)
 	coverage, _ := assertCachedScan(t, root, options)
 	if coverage.Complete {
@@ -192,13 +196,18 @@ func TestCacheArchiveMetadataAndIncompleteNeverReused(t *testing.T) {
 		t.Fatal(err)
 	}
 	step := newWalkStep()
-	_, hit := cache.reuse("tool.js", []byte("eval(value);"), 0o644, step)
+	_, hit := cache.reuse("tool.js", []byte(toolBody), 0o644, step)
 	_, unsafe := cache.previous["payload.zip"]
 	cache.root.Close()
 	if !hit || !hasRule(step.findings, "EXEC-001") || unsafe {
 		t.Fatalf("partial scan published wrong entries, complete sibling reused=%v, incomplete archive present=%v", hit, unsafe)
 	}
-	assertCachedScan(t, root, options)
+	coverage, findings := assertCachedScan(t, root, options)
+	f, ok := ruleFinding(findings, "EXEC-001")
+	if !ok || f.Occurrences != 2*(maxLocationsPerFinding+5) || f.LocationsOmitted != 5 || len(f.Locations) != maxLocationsPerFinding ||
+		len(coverage.Warnings) != 1 || coverage.Warnings[0] != model.LocationLimitWarning {
+		t.Fatalf("cached sibling lost detail accounting: occurrences=%d omitted=%d warnings=%v", f.Occurrences, f.LocationsOmitted, coverage.Warnings)
+	}
 	writeArchive(0o644, false)
 	assertCachedScan(t, root, options)
 	ctx, cancel := context.WithCancel(context.Background())
@@ -207,6 +216,18 @@ func TestCacheArchiveMetadataAndIncompleteNeverReused(t *testing.T) {
 	if coverage.Complete {
 		t.Fatal("cancelled scan became complete")
 	}
+}
+
+func TestCachePreservesDistinctArchiveNames(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	writeZIPFixture(t, root, "bundle.zip", map[string]string{
+		"s\xff/sitecustomize.py":   "first = 1\n",
+		"s\ufffd/sitecustomize.py": "second = 2\n",
+	})
+	opts := Options{CacheDir: filepath.Join(t.TempDir(), "cache")}
+	assertCachedScan(t, root, opts)
+	assertCachedScan(t, root, opts)
 }
 
 func TestCacheCorruptionPermissionsAndConflictingLocation(t *testing.T) {

@@ -41,26 +41,25 @@ suppressions:
 	}
 }
 
-func TestRejectsStructuredCustomRule(t *testing.T) {
+func TestRejectsInvalidCustomRules(t *testing.T) {
 	t.Parallel()
-	path := filepath.Join(t.TempDir(), "rules.yaml")
-	body := "version: 1\nrules:\n  - id: LOCAL-001\n    category: local\n    severity: high\n    confidence: high\n    description: local marker\n    pattern: marker\n    match_scope: structured\n"
-	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := Load(path); err == nil {
-		t.Fatal("structured custom rule should be rejected")
-	}
-}
-
-func TestRejectsExecutableRuleConcepts(t *testing.T) {
-	t.Parallel()
-	path := filepath.Join(t.TempDir(), "rules.yaml")
-	if err := os.WriteFile(path, []byte("version: 1\nrules:\n  - id: bad\n    category: x\n    severity: high\n    confidence: high\n    description: x\n    pattern: '[unterminated'\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := Load(path); err == nil {
-		t.Fatal("invalid regex should be rejected")
+	const rule = `version: 1
+rules:
+  - id: LOCAL-001
+    category: local
+    severity: high
+    confidence: high
+    description: local marker
+`
+	for name, fields := range map[string]string{
+		"missing pattern":  "",
+		"invalid regex":    "    pattern: '[unterminated'",
+		"invalid glob":     "    pattern: marker\n    globs: ['*.md', 'src/[']",
+		"structured scope": "    pattern: marker\n    match_scope: structured",
+	} {
+		if _, err := loadConfig(t, rule+fields); err == nil {
+			t.Errorf("accepted custom rule with %s", name)
+		}
 	}
 }
 
@@ -108,6 +107,9 @@ suppressions:
 
 func TestSuppressionNeedsANarrowTarget(t *testing.T) {
 	t.Parallel()
+	if _, err := loadConfig(t, "version: 1\nsuppressions:\n  - fingerprint: sha256:abc\n    reason: '  '\n"); err == nil {
+		t.Error("accepted a blank reason")
+	}
 	for name, entry := range map[string]string{
 		"rule without path":    "rule: EXEC-001",
 		"path without rule":    "path: src/**",

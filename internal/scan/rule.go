@@ -27,6 +27,7 @@ type Rule struct {
 	re                    *regexp.Regexp
 	screen                screen
 	branches              []ruleBranch
+	simpleGlobs           []nameGlob
 }
 
 // Compile validates a rule and prepares its regular expression.
@@ -45,19 +46,27 @@ func (r *Rule) Compile() error {
 		return fmt.Errorf("rule %s has invalid confidence %q", r.ID, r.Confidence)
 	}
 	applyRuleDefaults(r)
-	if r.MatchScope == "" {
-		r.MatchScope = "raw"
-	}
 	switch r.MatchScope {
 	case "raw", "code", "structured":
 	default:
 		return fmt.Errorf("rule %s has invalid match scope %q", r.ID, r.MatchScope)
 	}
-	if r.Disposition != "" {
-		switch r.Disposition {
-		case model.DispositionBlock, model.DispositionReview, model.DispositionHarden, model.DispositionInformational:
-		default:
-			return fmt.Errorf("rule %s has invalid disposition %q", r.ID, r.Disposition)
+	switch r.Disposition {
+	case model.DispositionBlock, model.DispositionReview, model.DispositionHarden, model.DispositionInformational:
+	default:
+		return fmt.Errorf("rule %s has invalid disposition %q", r.ID, r.Disposition)
+	}
+	if r.Pattern == "" {
+		return fmt.Errorf("rule %s requires a pattern", r.ID)
+	}
+	r.simpleGlobs = make([]nameGlob, len(r.Globs))
+	for i, glob := range r.Globs {
+		pattern := strings.ToLower(filepath.ToSlash(glob))
+		if _, err := filepath.Match(pattern, ""); err != nil {
+			return fmt.Errorf("rule %s has invalid glob %q: %w", r.ID, glob, err)
+		}
+		if !strings.ContainsAny(strings.TrimPrefix(pattern, "*."), `*?[/\`) {
+			r.simpleGlobs[i] = nameGlob{glob, pattern}
 		}
 	}
 	re, err := regexp.Compile(r.Pattern)
@@ -74,14 +83,31 @@ func (r Rule) allowsContextDowngrade() bool {
 	return r.AllowContextDowngrade == nil || *r.AllowContextDowngrade
 }
 
+// nameGlob stores a literal or extension that can be compared without filepath.Match.
+type nameGlob struct{ original, pattern string }
+
 // Applies reports whether the rule's optional globs include path.
 func (r Rule) Applies(path string) bool {
 	if len(r.Globs) == 0 {
 		return true
 	}
-	path = strings.ToLower(filepath.ToSlash(innerPath(path)))
-	base := filepath.Base(path)
-	for _, glob := range r.Globs {
+	path = strings.ToLower(innerPath(path))
+	return r.appliesTo(path, filepath.Base(path))
+}
+
+func (r *Rule) appliesTo(path, base string) bool {
+	if len(r.Globs) == 0 {
+		return true
+	}
+	for i, glob := range r.Globs {
+		// Callers may edit Globs on their own copy of a compiled rule.
+		if glob != "" && i < len(r.simpleGlobs) && r.simpleGlobs[i].original == glob {
+			pattern := r.simpleGlobs[i].pattern
+			if pattern == base || pattern == path || strings.HasPrefix(pattern, "*.") && strings.HasSuffix(base, pattern[1:]) {
+				return true
+			}
+			continue
+		}
 		glob = strings.ToLower(filepath.ToSlash(glob))
 		if ok, _ := filepath.Match(glob, base); ok {
 			return true

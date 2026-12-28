@@ -55,6 +55,17 @@ func TestLinkedGitDirectoryIsIncomplete(t *testing.T) {
 	}
 }
 
+func TestGitMetadataPointerDisclosesSkippedDirectory(t *testing.T) {
+	t.Parallel()
+	repo := t.TempDir()
+	const pointer = "gitdir: ../metadata\n"
+	writeFixture(t, repo, ".git", pointer)
+	coverage, _ := New(Options{}).Scan(t.Context(), repo)
+	if coverage.Complete || coverage.BytesScanned != int64(len(pointer)) || !strings.Contains(strings.Join(coverage.Skipped, " "), "linked Git metadata") {
+		t.Fatalf("linked Git metadata appeared complete: %+v", coverage)
+	}
+}
+
 func TestGitMetadataUsesRepositoryLimits(t *testing.T) {
 	t.Parallel()
 	repo := t.TempDir()
@@ -66,5 +77,19 @@ func TestGitMetadataUsesRepositoryLimits(t *testing.T) {
 	coverage, _ := New(Options{Limits: limits}).Scan(context.Background(), repo)
 	if coverage.Complete || coverage.FilesScanned > 1 || coverage.BytesScanned > 128 {
 		t.Fatalf("Git metadata bypassed limits: %+v", coverage)
+	}
+}
+
+func TestGitHooksFollowWalkOrderAtFileLimit(t *testing.T) {
+	t.Parallel()
+	repo := t.TempDir()
+	for _, name := range []string{"pre-push", "pre-commit", "commit-msg", "applypatch-msg", "prepare-commit-msg", "post-merge", "pre-applypatch", "update", "push-to-checkout"} {
+		writeFixture(t, repo, ".git/hooks/"+name, "eval(value)\n")
+	}
+	limits := DefaultLimits()
+	limits.MaxFiles = 1
+	coverage, findings := New(Options{Limits: limits}).Scan(t.Context(), repo)
+	if f, ok := ruleFinding(findings, "EXEC-001"); coverage.Complete || coverage.FilesScanned != 1 || !ok || f.Path != ".git/hooks/applypatch-msg" {
+		t.Fatalf("expected the first hook in lexical order, got %q, coverage=%+v", f.Path, coverage)
 	}
 }

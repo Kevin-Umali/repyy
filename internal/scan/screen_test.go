@@ -12,9 +12,7 @@ import (
 
 var screenFuzzPaths = []string{"a.js", "a.py", "a.sh", "a.php", "AGENTS.md", ".vscode/tasks.json", "package.json"}
 
-// A screen may only skip text its rule cannot match. Lines are screened against the
-// folded original text while code-scoped rules match projected lines, so this also
-// pins that projection keeps every line in place.
+// A screen may only skip text its rule cannot match. Projection must preserve line numbers.
 func FuzzScreenAdmitsEveryMatch(f *testing.F) {
 	for _, seed := range []string{
 		"eval(atob(payload))",
@@ -31,6 +29,7 @@ func FuzzScreenAdmitsEveryMatch(f *testing.F) {
 		"︀︁︂",
 		"evaſ(x)",
 		"Kelvin K sign",
+		strings.Repeat("ordinary text\n", 90) + "oneA\nfoo\nKey\neval(value)\n",
 		"oneſ\nfoo", "oneK\nfoo", "oneK!\nfoo", "ſecret", "Key",
 		"function (req, res) {}",
 		"/dev/tcp/10.0.0.1/4444",
@@ -56,17 +55,17 @@ func FuzzScreenAdmitsEveryMatch(f *testing.F) {
 		if bytes.Count(code, []byte{'\n'}) != bytes.Count(data, []byte{'\n'}) {
 			t.Fatalf("code projection of %s moved lines: %q", path, text)
 		}
-		folded := foldText(data)
+		rawFolded, codeFolded := foldText(data), foldText(code)
 		views := map[string][][]byte{"raw": splitLines(data), "code": splitLines(code)}
 		for _, rule := range rules {
 			if !rule.Applies(path) || rule.MatchScope == "structured" {
 				continue
 			}
-			whole := data
+			whole, folded := data, rawFolded
 			if rule.MatchScope == "code" {
-				whole = code
+				whole, folded = code, codeFolded
 			}
-			if rule.re.Match(whole) && !rule.matchesWhole(foldText(whole)) {
+			if rule.re.Match(whole) && !rule.matchesWhole(folded) {
 				t.Fatalf("%s whole-file filter rejected a match in %s: %q", rule.Pattern, path, text)
 			}
 			if rule.re.Match(whole) && !rule.screen.admitsFile(folded) {
@@ -79,7 +78,7 @@ func FuzzScreenAdmitsEveryMatch(f *testing.F) {
 					t.Fatalf("%s screen rejected line %d of %s that its pattern matches: %q", rule.ID, i+1, path, line)
 				}
 			}
-			if lineMatch && rule.screen.unanchored && !rule.matchesWhole(foldText(whole)) {
+			if lineMatch && rule.screen.unanchored && !rule.matchesWhole(folded) {
 				t.Fatalf("%s whole-file screen lost a line match in %s: %q", rule.ID, path, text)
 			}
 			if rule.re.Match(whole) && !lineMatch && rule.screen.lineOnly {
@@ -120,6 +119,7 @@ func TestCustomWholeFileMatchesRetainLocations(t *testing.T) {
 		{"Unicode after original match", `ONE\s+foo|two`, "ONE\nfoo\nKſ", "raw", 1, 2},
 		{"long s folding", `(?i:oneſ)\s+foo|two`, "oneſ\nfoo", "raw", 1, 2},
 		{"projected comment whitespace", `EVAL\s*\(|FETCH\s*\(`, "EVAL/*note*/\n(", "code", 1, 2},
+		{"projected literal spaces", `MARK     NEXT`, "MARK/*x*/NEXT", "code", 1, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			rule := Rule{ID: "CUSTOM", Category: "custom", Description: "Custom match", Severity: model.SeverityHigh, Confidence: model.ConfidenceHigh, Pattern: tc.pattern, MatchScope: tc.scope}
@@ -266,7 +266,7 @@ func TestScreenRequiresUninterruptedASCIIRun(t *testing.T) {
 func TestUnicodeFoldingRetainsLiteralRejection(t *testing.T) {
 	t.Parallel()
 	sc := newScreen(`(?i)secret`)
-	data := []byte("K unrelated\nſecret\nordinary ſ\n")
+	data := []byte("K " + strings.Repeat("unrelated ", 150) + "\nſecret\nordinary ſ\n")
 	folded := foldText(data)
 	if !sc.admitsFile(folded) || !sc.admitsLine(folded, 1, splitLines(data)[1]) {
 		t.Fatal("Unicode folded match was rejected")

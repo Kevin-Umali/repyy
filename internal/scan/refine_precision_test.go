@@ -21,6 +21,9 @@ func TestSemanticPrecisionRetainsRiskyTwins(t *testing.T) {
 		{"npm dangerous option", ".github/workflows/release.yml", "steps:\n  run: |\n    execFileSync('npm', ['view', '--onload-script=payload.js'])\n", "EXEC-002", true},
 		{"npm multiline shell option", ".github/workflows/release.yml", "steps:\n  run: |\n    execFileSync('npm', ['view', name], {\n      shell: true\n    })\n", "EXEC-002", true},
 		{"mixed fixed and dynamic calls", ".github/workflows/release.yml", "steps:\n  run: |\n    spawnSync('git', ['status']); execFileSync(tool, args)\n", "EXEC-002", true},
+		{"fixed launch with nested arguments", "build.config.js", `spawn("git", [arg()], {shell: false});`, "EXEC-002", false},
+		{"fixed launch with explicitly disabled shell", "setup.py", `subprocess.run(["git", "status"], shell=False)`, "EXEC-002", false},
+		{"pinned Python runner", ".mcp.json", `{"mcpServers":{"x":{"command":"uvx","args":["helper==1.2.3"]}}}`, "AGENT-001", false},
 		{"ci formatter argument", "scripts/check.py", `    gha_formatter=os.environ.get("GITHUB_ACTIONS"),`, "EVADE-001", false},
 		{"ci execution guard", "scripts/check.py", "if os.environ.get(\"GITHUB_ACTIONS\"):\n    exit(0)", "EVADE-001", true},
 		{"encoding beside dynamic import", "src/a.js", "const key = Buffer.from(id).toString('hex');\nconst plugin = import(path);", "IMPORT-001", false},
@@ -71,12 +74,14 @@ func TestWorkflowConstrainedEventValues(t *testing.T) {
 		{"github.event.pull_request.number || github.event.pull_request.title", true},
 	} {
 		t.Run(tc.expression, func(t *testing.T) {
-			root := t.TempDir()
-			writeFixture(t, root, ".github/workflows/check.yml", "on: pull_request\njobs:\n  check:\n    runs-on: ubuntu-latest\n    steps:\n      - run: |\n          echo ${{ "+tc.expression+" }}\n")
-			_, findings := New(Options{}).Scan(context.Background(), root)
-			_, found := highestSeverity(findings, "CICD-002")
-			if found != tc.want {
-				t.Fatalf("found=%v want=%v: %+v", found, tc.want, findings)
+			for _, prefix := range []string{"", "|\n          "} {
+				root := t.TempDir()
+				writeFixture(t, root, ".github/workflows/check.yml", "on: pull_request\njobs:\n  check:\n    runs-on: ubuntu-latest\n    steps:\n      - run: "+prefix+"echo ${{ "+tc.expression+" }}\n")
+				_, findings := New(Options{}).Scan(context.Background(), root)
+				_, found := highestSeverity(findings, "CICD-002")
+				if found != tc.want {
+					t.Fatalf("prefix=%q found=%v want=%v: %+v", prefix, found, tc.want, findings)
+				}
 			}
 		})
 	}

@@ -16,6 +16,7 @@ import (
 type ruleMatch struct {
 	path  string
 	line  []byte
+	code  []byte // Projected text for process calls, with strings and comments blanked.
 	spans [][]int
 	file  []byte
 }
@@ -56,7 +57,10 @@ var packageRunners = map[string]string{
 	"npx": "", "uvx": "", "bunx": "", "pnpx": "", "pipx": "run", "pnpm": "dlx", "yarn": "dlx",
 }
 
-var versionedPackage = regexp.MustCompile(`^@?[^@=\s]+(?:@|==)\d`)
+var (
+	pinnedNPM    = regexp.MustCompile(`^(?:@[\w.-]+/)?[\w.-]+@\d+\.\d+\.\d+(?:-[\w.-]+)?(?:\+[\w.-]+)?$`)
+	pinnedPython = regexp.MustCompile(`^[\w.-]+==\d+(?:\.\d+)*(?:(?:a|b|rc|\.post|\.dev)\d+)?$`)
+)
 
 type mcpServer struct {
 	Command string   `json:"command"`
@@ -77,7 +81,7 @@ func pinnedMCPServersOnly(file []byte) bool {
 		return false
 	}
 	for _, server := range config.MCPServers {
-		if server.Command != "" && !pinnedRunnerLaunch(server) {
+		if !pinnedRunnerLaunch(server) {
 			return false
 		}
 	}
@@ -85,7 +89,8 @@ func pinnedMCPServersOnly(file []byte) bool {
 }
 
 func pinnedRunnerLaunch(server mcpServer) bool {
-	command := strings.ToLower(filepath.Base(server.Command))
+	// A repository-local executable named like a package runner isn't one.
+	command := strings.ToLower(server.Command)
 	command = strings.TrimSuffix(strings.TrimSuffix(command, ".cmd"), ".exe")
 	subcommand, ok := packageRunners[command]
 	if !ok {
@@ -99,9 +104,17 @@ func pinnedRunnerLaunch(server mcpServer) bool {
 		args = args[1:]
 	}
 	for _, arg := range args {
-		if !strings.HasPrefix(arg, "-") {
-			return versionedPackage.MatchString(arg)
+		// Other options can supply a different package or consume the next argument.
+		if arg == "-y" || arg == "--yes" {
+			continue
 		}
+		if strings.HasPrefix(arg, "-") {
+			return false
+		}
+		if command == "uvx" || command == "pipx" {
+			return pinnedPython.MatchString(arg)
+		}
+		return pinnedNPM.MatchString(arg)
 	}
 	return false
 }
@@ -123,8 +136,9 @@ func containerSideDevcontainerCommand(m ruleMatch) bool {
 }
 
 var (
-	fixedProgramCall = regexp.MustCompile(`^(?:(?:child_process\.)?(?:execFileSync|execFile|spawnSync|spawn)\s*\(\s*["']([\w.+-]+)["']\s*[,)]|subprocess\.(?:run|Popen|call)\s*\(\s*\[\s*["']([\w.+-]+)["'])`)
-	shellOption      = regexp.MustCompile(`shell\s*[:=]\s*(?:true|True)`)
+	fixedProgramCall = regexp.MustCompile(`^(?:(?:child_process\.)?(?:execFileSync|execFile|spawnSync|spawn)\s*\(\s*["']([\w.+-]+)["']\s*[,)]|subprocess\.(?:run|Popen|call)\s*\(\s*\[\s*["']([\w.+-]+)["']\s*[,\]])`)
+	shellOption      = regexp.MustCompile(`\bshell["']?\s*[:=]\s*`)
+	shellDisabled    = regexp.MustCompile(`^(?:false|False)\s*[,)}]`)
 )
 
 // fixedPrograms are build, version-control, and formatting tools whose launch with a
@@ -140,12 +154,23 @@ var fixedPrograms = map[string]bool{
 // program by literal name without a shell. Each match is read at its own offset, so a
 // lookalike in a comment or string cannot vouch for a different call.
 func fixedProgramLaunch(m ruleMatch) bool {
-	if len(m.spans) == 0 || shellOption.Match(m.line) {
+	if len(m.spans) == 0 {
 		return false
 	}
-	for _, span := range m.spans {
+	for _, option := range shellOption.FindAllIndex(m.line, -1) {
+		if !shellDisabled.Match(m.line[option[1]:]) {
+			return false
+		}
+	}
+	for i, span := range m.spans {
 		call := fixedProgramCall.FindSubmatch(m.line[span[0]:])
-		if call == nil {
+		// Options on a later line are unknown. Check each call once, up to
+		// the next match, treating nested launches as ambiguous.
+		end := len(m.code)
+		if i+1 < len(m.spans) {
+			end = m.spans[i+1][0]
+		}
+		if call == nil || end > len(m.code) || span[0] >= end || !closedProgramCall(m.code[span[0]:end]) {
 			return false
 		}
 		if !fixedPrograms[strings.ToLower(string(call[1])+string(call[2]))] {
@@ -153,6 +178,22 @@ func fixedProgramLaunch(m ruleMatch) bool {
 		}
 	}
 	return true
+}
+
+func closedProgramCall(code []byte) bool {
+	depth := 0
+	for _, b := range code {
+		switch b {
+		case '(':
+			depth++
+		case ')':
+			depth--
+			if depth == 0 {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // capabilityRules report what code can do, not what it intends. Ordinary programs use

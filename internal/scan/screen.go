@@ -63,7 +63,7 @@ var admitEveryLine screen
 
 // admitsFile reports whether the file may contain a match. folded may be nil.
 func (sc screen) admitsFile(folded *foldedText) bool {
-	return folded == nil || sc.literals == nil || containsAny(folded.data, sc.literals)
+	return folded == nil || sc.literals == nil || folded.containsAny(sc.literals)
 }
 
 // admitsLine reports whether line i, given as line, may contain a match.
@@ -77,7 +77,15 @@ func (sc screen) admitsLine(folded *foldedText, i int, line []byte) bool {
 	if sc.nonASCII && !hasNonASCII(line) {
 		return false
 	}
-	return folded == nil || sc.literals == nil || containsAny(folded.lines[i], sc.literals)
+	if folded == nil || sc.literals == nil {
+		return true
+	}
+	// A file's folded view is local to one scan. Whole-file checks, including
+	// decoded strings and projected code, do not need a second line index.
+	if folded.lines == nil {
+		folded.lines = splitLines(folded.data)
+	}
+	return containsAny(folded.lines[i], sc.literals)
 }
 
 // A long repeated ASCII class requires an uninterrupted run, not just a long line.
@@ -142,6 +150,30 @@ type foldedText struct {
 	unicodeFold bool
 	data        []byte
 	lines       [][]byte
+	pairs       *bytePairs
+}
+
+// A missing adjacent pair excludes a literal without searching the entire
+// file. Keeping six bits per byte bounds the index at 512 bytes. Collisions
+// only cost an extra exact search.
+type bytePairs [64]uint64
+
+func (pairs *bytePairs) admits(needle []byte) bool {
+	for i := 1; i < len(needle); i++ {
+		if pairs[needle[i-1]&63]&(1<<(needle[i]&63)) == 0 {
+			return false
+		}
+	}
+	return true
+}
+
+func (folded *foldedText) containsAny(needles [][]byte) bool {
+	for _, needle := range needles {
+		if (folded.pairs == nil || folded.pairs.admits(needle)) && bytes.Contains(folded.data, needle) {
+			return true
+		}
+	}
+	return false
 }
 
 // Go regexps fold U+017F and U+212A into ASCII. Normalize these for literal
@@ -164,7 +196,14 @@ func foldText(data []byte) *foldedText {
 		}
 		folded[i] = b
 	}
-	return &foldedText{data: folded, lines: splitLines(folded), unicodeFold: unicodeFold}
+	text := &foldedText{data: folded, unicodeFold: unicodeFold}
+	if len(folded) >= 1024 {
+		text.pairs = new(bytePairs)
+		for i := 1; i < len(folded); i++ {
+			text.pairs[folded[i-1]&63] |= 1 << (folded[i] & 63)
+		}
+	}
+	return text
 }
 
 func containsAny(haystack []byte, needles [][]byte) bool {
@@ -531,7 +570,7 @@ func (branch ruleBranch) admitsFile(folded *foldedText) bool {
 	}
 	if folded != nil {
 		for _, group := range branch.requires {
-			if !containsAny(folded.data, group) {
+			if !folded.containsAny(group) {
 				return false
 			}
 		}

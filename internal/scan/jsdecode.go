@@ -91,6 +91,9 @@ func jsLiteralStringTables(data, projection []byte, budget *jsAnalysisBudget) (m
 	if limited := budget.check(len(projection)); limited != "" {
 		return nil, limited
 	}
+	if !bytes.Contains(projection, []byte("[")) || !bytes.Contains(projection, []byte("const")) {
+		return nil, ""
+	}
 	declarations := jsArrayDecl.FindAllSubmatchIndex(projection, 129)
 	if len(declarations) > 128 {
 		return nil, "JavaScript decoder table limit"
@@ -480,27 +483,35 @@ func decodeJSWithinBudget(path string, data []byte, budget *jsAnalysisBudget) (v
 		if !ok {
 			continue
 		}
-		value := item.value
+		// A short sequence of lookups can refer to the same large literal.
+		// Charge each part before allocating the joined value.
+		parts := []string{item.value}
+		remaining := jsDecodeMaxOutput - outputBytes - len(item.value)
 		origins := []jsSpan{item.span}
 		start, end := lookups[i][0], lookups[i][1]
-		for j := i + 1; j < len(lookups) && j < i+8; j++ {
-			if lookups[j][0]-end > 128 {
+		for i+1 < len(lookups) {
+			next := lookups[i+1]
+			if next[0]-end > 128 {
 				break
 			}
-			between := strings.TrimSpace(string(projection[end:lookups[j][0]]))
+			between := strings.TrimSpace(string(projection[end:next[0]]))
 			if between != "+" {
 				break
 			}
-			part, valid := jsTableLookup(lookups[j], projection, tables)
+			part, valid := jsTableLookup(next, projection, tables)
 			if !valid {
 				break
 			}
-			value += part.value
+			if len(part.value) > remaining {
+				return values, "JavaScript decoder output/value limit"
+			}
+			remaining -= len(part.value)
+			parts = append(parts, part.value)
 			origins = append(origins, part.span)
-			end = lookups[j][1]
-			i = j
+			end = next[1]
+			i++
 		}
-		if !add(value, start, end, "static string-table lookup", origins...) {
+		if !add(strings.Join(parts, ""), start, end, "static string-table lookup", origins...) {
 			return values, "JavaScript decoder output/value limit"
 		}
 	}
@@ -514,20 +525,25 @@ func jsString(data []byte, start int) (string, int, bool, bool) {
 	quote := data[start]
 	var out strings.Builder
 	escaped := false
+	segment := start + 1
 	for i := start + 1; i < len(data); i++ {
 		if i-start > jsDecodeMaxLiteral {
 			return "", i, false, false
 		}
 		if data[i] == quote {
-			return out.String(), i + 1, escaped, true
+			if !escaped {
+				return string(data[segment:i]), i + 1, false, true
+			}
+			out.Write(data[segment:i])
+			return out.String(), i + 1, true, true
 		}
 		if data[i] == '\n' || data[i] == '\r' {
 			return "", i, false, false
 		}
 		if data[i] != '\\' {
-			out.WriteByte(data[i])
 			continue
 		}
+		out.Write(data[segment:i])
 		escaped = true
 		i++
 		if i >= len(data) {
@@ -566,6 +582,7 @@ func jsString(data []byte, start int) (string, int, bool, bool) {
 		default:
 			return "", i, false, false
 		}
+		segment = i + 1
 	}
 	return "", len(data), false, false
 }
@@ -592,20 +609,37 @@ func (s *Scanner) scanJSDecoded(ctx context.Context, path string, data []byte, a
 			}
 		}
 	}()
+	if len(values) == 0 {
+		return
+	}
+	var rules []*Rule
+	for i := range s.opts.Rules {
+		rule := &s.opts.Rules[i]
+		if (strings.HasPrefix(rule.ID, "CRED-") || strings.HasPrefix(rule.ID, "REVSHELL-") || strings.HasPrefix(rule.ID, "PERSIST-") || strings.HasPrefix(rule.ID, "SECRET-") || rule.ID == "EXFIL-002" || rule.ID == "IPURL-001") && rule.Applies(path) {
+			rules = append(rules, rule)
+		}
+	}
+	if len(rules) == 0 {
+		return
+	}
 	findings := 0
 	for _, value := range values {
-		for _, rule := range s.opts.Rules {
-			if !(strings.HasPrefix(rule.ID, "CRED-") || strings.HasPrefix(rule.ID, "REVSHELL-") || strings.HasPrefix(rule.ID, "PERSIST-") || strings.HasPrefix(rule.ID, "SECRET-") || rule.ID == "EXFIL-002" || rule.ID == "IPURL-001") || !rule.Applies(path) {
-				continue
-			}
+		folded := foldText([]byte(value.value))
+		for _, rule := range rules {
 			if reason := ruleBudget.check(len(value.value)); reason != "" {
 				if limited == "" {
 					incomplete(reason)
 				}
 				return
 			}
-			if !rule.re.MatchString(value.value) {
+			if !rule.screen.admitsFile(folded) || !rule.re.MatchString(value.value) {
 				continue
+			}
+			if rule.ID == "IPURL-001" {
+				decoded := []byte(value.value)
+				if len(qualifyingLineMatches(rule.ID, path, 0, decoded, rule.re.FindAllIndex(decoded, -1))) == 0 {
+					continue
+				}
 			}
 			line := 1 + bytes.Count(data[:value.start], []byte{'\n'})
 			f := s.findingRange("DECODE-001", "decoded-indicator", rule.Severity, model.ConfidenceMedium, path, line, 1+bytes.Count(data[:value.end], []byte{'\n'}), "Static "+value.method+" reveals "+rule.Description, safeEvidence([]byte(value.value)), "Review the source literal and its use without executing it.")
