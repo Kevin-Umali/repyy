@@ -6,7 +6,10 @@ import "package://github.com/jdx/hk/releases/download/v2.14.0/hk@2.14.0#/Builtin
 
 local gofmt = new Step {
   glob = "**/*.go"
-  check = "test -z \"$(gofmt -l {{files}})\""
+  check = """
+    files=$(gofmt -l {{files}}) || exit 1
+    if test -n "$files"; then printf 'Run gofmt on:\\n%s\\n' "$files"; exit 1; fi
+    """
   fix = "gofmt -w {{files}}"
 }
 
@@ -44,11 +47,11 @@ hooks {
         check = "go vet ./..."
       }
       ["test"] {
-        glob = goInputs
+        glob = goInputs + List("**/testdata/**", "site/src/data/rule-catalog.json")
         check = "go test -race -shuffle=on ./..."
       }
       ["release-helpers"] {
-        glob = "scripts/**"
+        glob = List("scripts/**", "release-please-config.json")
         check = "python3 -m unittest discover -s scripts -p 'test_*.py'"
       }
       ["site"] {

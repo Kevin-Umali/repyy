@@ -1,11 +1,12 @@
 BINARY := bin/repyy
 BENCH_DIR ?= $(or $(XDG_CACHE_HOME),$(HOME)/.cache)/repyy/bench
 GO_DIRS := cmd internal test
+ASTRO_TARGETS := site-dev site-check site-build site-preview
 # x-release-please-start-version
 VERSION ?= 0.10.1
 # x-release-please-end
 
-.PHONY: build test check bench bench-noise security intel install clean site-dev site-check site-build site-preview site-format
+.PHONY: build test check bench bench-noise security intel install clean $(ASTRO_TARGETS) site-format
 
 build:
 	go build -trimpath -ldflags "-s -w -X main.version=$(VERSION)" -o $(BINARY) ./cmd/repyy
@@ -35,20 +36,17 @@ install:
 clean:
 	rm -f $(BINARY)
 
-site-dev:
-	npm --prefix site run dev
+$(ASTRO_TARGETS): SITE_TOOL := astro
+site-format: SITE_TOOL := prettier
 
-site-check:
-	npm --prefix site run check
-
-site-build:
-	npm --prefix site run build
-
-site-preview:
-	npm --prefix site run preview
-
-site-format:
-	npm --prefix site run format
+# npm run can fall back to a global executable before the first local install.
+$(ASTRO_TARGETS) site-format:
+	@tool=site/node_modules/.bin/$(SITE_TOOL); \
+	if ! test -f "$$tool" || ! test -x "$$tool"; then \
+		echo "Cannot run $$tool. Select Node from site/.nvmrc and run npm --prefix site ci --include=dev." >&2; \
+		exit 1; \
+	fi
+	npm --prefix site run $(@:site-%=%)
 
 # Generated reports and inert test fixtures retain their exact bytes.
 .PHONY: format format-check check-go-format
