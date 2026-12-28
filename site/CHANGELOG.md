@@ -4,6 +4,13 @@ All notable changes are documented here. The project follows Semantic Versioning
 
 <!-- prettier-ignore-start -->
 
+## [0.10.2](https://github.com/Kevin-Umali/repyy/compare/v0.10.1...v0.10.2) (2026-12-28)
+
+
+### Bug Fixes
+
+* preserve scan coverage, protect credentials and report failures accurately ([#66](https://github.com/Kevin-Umali/repyy/issues/66)) ([ccb773d](https://github.com/Kevin-Umali/repyy/commit/ccb773d31e3defdce32296998f7af4572e9a1e98))
+
 ## [0.10.1](https://github.com/Kevin-Umali/repyy/compare/v0.10.0...v0.10.1) (2026-12-16)
 
 
