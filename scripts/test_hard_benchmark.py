@@ -13,6 +13,28 @@ benchmark = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(benchmark)
 
 
+class PinnedCheckoutTests(unittest.TestCase):
+    def test_reuse_only_clean_matching_checkout(self):
+        with tempfile.TemporaryDirectory() as temp:
+            work = Path(temp)
+            dest = work / "pinned" / "sample"
+            dest.mkdir(parents=True)
+            (dest / ".git").mkdir()
+            tree = "b" * 40
+            repo = {"name": "sample", "commit": tree}
+            head = subprocess.CompletedProcess([], 0, stdout=tree)
+            clean = subprocess.CompletedProcess([], 0, stdout=b"")
+            dirty = subprocess.CompletedProcess([], 0, stdout=b"?? local.txt")
+            with patch.object(benchmark.subprocess, "run", side_effect=[head, clean, head, dirty, head]):
+                self.assertEqual(benchmark.fetch_pinned(work, repo), dest)
+                note = dest / "local.txt"
+                note.write_text("keep")
+                for revision in (tree, "a" * 40):
+                    with self.assertRaises(RuntimeError):
+                        benchmark.fetch_pinned(work, dict(repo, commit=revision))
+                    self.assertEqual(note.read_text(), "keep")
+
+
 class FixtureRunnerTests(unittest.TestCase):
     def test_one_scan_per_pass_isolates_targets_cache_and_seed(self):
         cases = [("sample", "inert", {"README.md": "sample", "payload.py": "raise RuntimeError('never execute fixtures')\n"}, ["RULE-"])]
@@ -161,6 +183,35 @@ class FixtureRunnerTests(unittest.TestCase):
             self.assertEqual(saved["fixture_scan"]["drift"], summary["drift"])
             self.assertIn("below required minimum 1", output.getvalue())
             self.assertFalse(list(work.glob(".results-*")))
+
+
+class RecallTests(unittest.TestCase):
+    def test_bounded_scans_preserve_sample_identity_and_misses(self):
+        expected = {f"sample-{i:02}": ["HIGH"] if i % 2 else [] for i in range(17)}
+
+        def scan(arguments, **kwargs):
+            paths = arguments[2:arguments.index("--format")]
+            results = []
+            for target in reversed(paths):
+                findings = [{"rule_id": "HIGH", "severity": "high"}] * 2 if (Path(target) / "marker").exists() else None
+                results.append({"target": target, "findings": findings})
+            return subprocess.CompletedProcess(arguments, 0, json.dumps({"results": results}), "")
+
+        with tempfile.TemporaryDirectory() as temp:
+            work = Path(temp)
+            manifest = work / "manifest.json"
+            manifest.write_text(json.dumps({"repositories": [], "max_high": 0}))
+            (work / ".git").mkdir()
+            for name, high in expected.items():
+                (work / name).mkdir()
+                if high:
+                    (work / name / "marker").write_text("inert")
+            with patch.object(benchmark, "MANIFEST", manifest), \
+                    patch.object(benchmark.subprocess, "run", side_effect=scan) as process, \
+                    contextlib.redirect_stdout(io.StringIO()):
+                result = benchmark.noise("/binary", {}, work, work)
+        self.assertEqual(result["malware_recall"], {"detected": 8, "samples": 17, "high_rules": expected})
+        self.assertEqual(process.call_count, 2)
 
 
 if __name__ == "__main__":
