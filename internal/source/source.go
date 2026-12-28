@@ -3,19 +3,24 @@ package source
 
 import (
 	"context"
-	"encoding/base64"
 	"errors"
 	"fmt"
 	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"sync"
+
+	"github.com/Kevin-Umali/repyy/internal/gitauth"
+	"github.com/Kevin-Umali/repyy/internal/redact"
 )
 
 const maxGitDiagnosticBytes = 8 << 10
+
+var gitRevision = regexp.MustCompile(`^[0-9a-f]{40}(?:[0-9a-f]{24})?$`)
 
 type gitDiagnostics struct {
 	mu        sync.Mutex
@@ -44,11 +49,12 @@ func (d *gitDiagnostics) Write(p []byte) (int, error) {
 func (d *gitDiagnostics) errorText() string {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	text := sanitizeGitError(string(d.data))
 	if d.truncated {
-		return "[Git diagnostics truncated] " + text
+		// The first retained line can start partway through a credential.
+		_, complete, _ := strings.Cut(string(d.data), "\n")
+		return "[Git diagnostics truncated] " + sanitizeGitError(complete)
 	}
-	return text
+	return sanitizeGitError(string(d.data))
 }
 
 // Options controls safe remote-history depth and checkout retention.
@@ -110,26 +116,33 @@ func Prepare(ctx context.Context, target string, opts Options) (Prepared, error)
 	}
 	args = append(args, "--", target, dest)
 	cmd := exec.CommandContext(ctx, "git", args...)
-	cmd.Env = secureGitEnv(target)
+	env := secureGitEnv(target)
+	auth := gitauth.Config(target)
+	cmd.Env = append(env, auth...)
 	output := &gitDiagnostics{}
 	cmd.Stdout, cmd.Stderr = output, output
 	err = cmd.Run()
 	if err != nil {
-		if _, token := tokenFor(target); token != "" {
+		if len(auth) != 0 {
 			return Prepared{}, errors.Join(errors.New("safe clone failed; Git diagnostics withheld for authenticated request"), removeFailedCheckout(tmp))
 		}
 		return Prepared{}, errors.Join(fmt.Errorf("safe clone failed: %s", output.errorText()), removeFailedCheckout(tmp))
 	}
 	revisionCmd := exec.CommandContext(ctx, "git", "-c", "core.hooksPath="+nullDevice(), "-C", dest, "rev-parse", "HEAD")
-	revisionCmd.Env = secureGitEnv(target)
-	revisionOutput, err := revisionCmd.Output()
-	if err != nil {
+	revisionCmd.Env = env
+	var revisionOutput gitDiagnostics
+	revisionCmd.Stdout = &revisionOutput
+	if err := revisionCmd.Run(); err != nil {
 		return Prepared{}, errors.Join(fmt.Errorf("resolve cloned revision: %w", err), removeFailedCheckout(tmp))
+	}
+	revision := strings.TrimSpace(string(revisionOutput.data))
+	if revisionOutput.truncated || !gitRevision.MatchString(revision) {
+		return Prepared{}, errors.Join(errors.New("invalid cloned revision"), removeFailedCheckout(tmp))
 	}
 	return Prepared{
 		Target: target, Path: dest, Remote: true,
 		RepositoryURL: canonicalRemoteURL(target),
-		Revision:      strings.TrimSpace(string(revisionOutput)),
+		Revision:      revision,
 		Cleanup:       cleanup,
 	}, nil
 }
@@ -143,30 +156,23 @@ func canonicalRemoteURL(target string) string {
 		return ""
 	}
 	u, err := url.Parse(target)
-	if err != nil || u.Hostname() == "" {
+	if err != nil {
 		return ""
 	}
-	if u.Scheme != "https" && u.Scheme != "ssh" {
-		return ""
-	}
-	host := strings.ToLower(u.Hostname())
-	path := strings.TrimSuffix(strings.TrimPrefix(u.Path, "/"), ".git")
-	if path == "" {
-		return ""
-	}
-	return "https://" + host + "/" + path
+	return gitauth.RepositoryURL(u)
 }
 
 func isRemote(v string) bool {
-	if strings.HasPrefix(v, "git@") || strings.HasPrefix(v, "ssh://") {
-		return true
+	if strings.HasPrefix(v, "git@") {
+		host, path, ok := strings.Cut(strings.TrimPrefix(v, "git@"), ":")
+		return ok && host != "" && path != ""
 	}
 	u, err := url.Parse(v)
-	return err == nil && u.Scheme == "https" && u.Host != ""
+	return err == nil && (u.Scheme == "https" || strings.HasPrefix(v, "ssh://")) && u.Hostname() != ""
 }
 
 func secureGitEnv(target string) []string {
-	env := filteredGitEnv(os.Environ())
+	env := filteredGitEnv(gitauth.Environment())
 	protocol := "https"
 	if strings.HasPrefix(target, "git@") || strings.HasPrefix(target, "ssh://") {
 		protocol = "ssh"
@@ -180,15 +186,6 @@ func secureGitEnv(target string) []string {
 		"GCM_INTERACTIVE=Never",
 		"SSH_ASKPASS_REQUIRE=never",
 	)
-	host, token := tokenFor(target)
-	if token != "" {
-		auth := base64.StdEncoding.EncodeToString([]byte("x-access-token:" + token))
-		env = append(env,
-			"GIT_CONFIG_COUNT=1",
-			"GIT_CONFIG_KEY_0=http.https://"+host+"/.extraHeader",
-			"GIT_CONFIG_VALUE_0=Authorization: Basic "+auth,
-		)
-	}
 	return env
 }
 
@@ -205,31 +202,14 @@ func filteredGitEnv(input []string) []string {
 	return out
 }
 
-func tokenFor(target string) (string, string) {
-	u, err := url.Parse(target)
-	if err != nil {
-		return "", ""
-	}
-	switch strings.ToLower(u.Hostname()) {
-	case "github.com":
-		return "github.com", os.Getenv("GITHUB_TOKEN")
-	case "gitlab.com":
-		return "gitlab.com", os.Getenv("GITLAB_TOKEN")
-	case "bitbucket.org":
-		return "bitbucket.org", os.Getenv("BITBUCKET_TOKEN")
-	default:
-		return "", ""
-	}
-}
-
 func hasURLCredentials(target string) bool {
 	u, err := url.Parse(target)
 	return err == nil && u.User != nil
 }
 
 func hasURLQueryOrFragment(target string) bool {
-	u, err := url.Parse(target)
-	return err == nil && (u.RawQuery != "" || u.Fragment != "")
+	// Git's user@host:path syntax isn't parsed as a URL by net/url.
+	return strings.ContainsAny(target, "?#")
 }
 
 func nullDevice() string {
@@ -240,16 +220,11 @@ func nullDevice() string {
 }
 
 func sanitizeGitError(v string) string {
-	v = strings.TrimSpace(v)
+	v = redact.Text(gitauth.Redact(strings.TrimSpace(v)))
 	if len(v) > 500 {
 		v = v[len(v)-500:]
 	}
-	for _, name := range []string{"GITHUB_TOKEN", "GITLAB_TOKEN", "BITBUCKET_TOKEN"} {
-		if token := os.Getenv(name); token != "" {
-			v = strings.ReplaceAll(v, token, "[REDACTED]")
-		}
-	}
-	return v
+	return strings.ToValidUTF8(v, "�")
 }
 
 func removeFailedCheckout(path string) error {

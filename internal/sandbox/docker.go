@@ -4,7 +4,6 @@ package sandbox
 import (
 	"bytes"
 	"context"
-	"encoding/base64"
 	"encoding/csv"
 	"encoding/json"
 	"errors"
@@ -18,8 +17,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Kevin-Umali/repyy/internal/gitauth"
 	"github.com/Kevin-Umali/repyy/internal/intel"
 	"github.com/Kevin-Umali/repyy/internal/model"
+	"github.com/Kevin-Umali/repyy/internal/redact"
 	"github.com/Kevin-Umali/repyy/internal/scan"
 )
 
@@ -62,7 +63,7 @@ func Preflight(ctx context.Context, opts Options) error {
 	if _, err := exec.LookPath("docker"); err != nil {
 		return errors.New("Docker is required for --sandbox=docker; install Docker and pull the version-matched image explicitly")
 	}
-	cmd := exec.CommandContext(ctx, "docker", "image", "inspect", image)
+	cmd := dockerCommand(ctx, "image", "inspect", image)
 	cmd.Stdout = io.Discard
 	cmd.Stderr = io.Discard
 	if err := cmd.Run(); err != nil {
@@ -72,8 +73,8 @@ func Preflight(ctx context.Context, opts Options) error {
 }
 
 func imageVersion(image, version string) bool {
-	tag := image[strings.LastIndex(image, "/")+1:]
-	tag = tag[:strings.IndexByte(tag, '@')]
+	name, _, _ := strings.Cut(image, "@")
+	_, tag, _ := strings.Cut(name[strings.LastIndex(name, "/")+1:], ":")
 	return strings.TrimPrefix(tag, "v") == strings.TrimPrefix(version, "v")
 }
 
@@ -109,10 +110,10 @@ func Scan(ctx context.Context, target string, opts Options) (result model.RepoRe
 		return runContainer(ctx, image, abs, false, opts)
 	}
 	u, err := url.Parse(target)
-	if err != nil || u.Scheme != "https" || u.Host == "" {
+	if err != nil || u.Scheme != "https" || u.Hostname() == "" {
 		return model.RepoResult{}, errors.New("sandbox target must be a local directory or HTTPS Git URL")
 	}
-	if u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+	if u.User != nil || strings.ContainsAny(target, "?#") {
 		return model.RepoResult{}, errors.New("credentials, query strings, and fragments are not allowed in sandbox Git URLs")
 	}
 	tmp, err := os.MkdirTemp("", "repyy-sandbox-*")
@@ -148,36 +149,19 @@ func Scan(ctx context.Context, target string, opts Options) (result model.RepoRe
 	if err != nil {
 		return model.RepoResult{}, err
 	}
-	result.Source = &model.SourceInfo{RepositoryURL: canonicalURL(target), Revision: revision}
+	result.Source = &model.SourceInfo{RepositoryURL: gitauth.RepositoryURL(u), Revision: revision}
 	return result, nil
 }
 
-func canonicalURL(target string) string {
-	u, err := url.Parse(target)
-	if err != nil {
-		return ""
-	}
-	return "https://" + strings.ToLower(u.Hostname()) + "/" + strings.TrimSuffix(strings.TrimPrefix(u.Path, "/"), ".git")
+func dockerCommand(ctx context.Context, args ...string) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, "docker", args...)
+	cmd.Env = gitauth.Environment()
+	return cmd
 }
 
-func tokenFor(target string) string {
-	u, err := url.Parse(target)
-	if err != nil {
-		return ""
-	}
-	switch strings.ToLower(u.Hostname()) {
-	case "github.com":
-		return os.Getenv("GITHUB_TOKEN")
-	case "gitlab.com":
-		return os.Getenv("GITLAB_TOKEN")
-	case "bitbucket.org":
-		return os.Getenv("BITBUCKET_TOKEN")
-	default:
-		return ""
-	}
-}
-
-func fetch(ctx context.Context, image, target, tmp string, opts Options) (revision string, fetchErr error) {
+// clone owns the temporary authentication file. Its cleanup finishes before
+// either of the network-disabled stages starts.
+func clone(ctx context.Context, image, target, tmp string, opts Options) (cloneErr error) {
 	args := []string{"run", "--rm", "--network", "bridge", "--read-only", "--cap-drop=ALL", "--security-opt", "no-new-privileges", "--pids-limit", "256", "--memory", "1g", "--cpus", "1", "--tmpfs", "/tmp:rw,noexec,nosuid,size=64m,mode=1777", "--env", "GIT_CONFIG_NOSYSTEM=1", "--env", "GIT_CONFIG_GLOBAL=/dev/null", "--env", "GIT_TERMINAL_PROMPT=0", "--env", "GIT_ALLOW_PROTOCOL=https", "--env", "GIT_PROTOCOL_FROM_USER=0", "--entrypoint", "git", "--mount", bindMount(tmp, "/work", false)}
 	args = append(args, containerUserArgs()...)
 	args = append(args, image, "-c", "core.hooksPath=/dev/null", "-c", "protocol.file.allow=never", "-c", "http.followRedirects=false", "clone", "--no-recurse-submodules", "--template=")
@@ -185,37 +169,46 @@ func fetch(ctx context.Context, image, target, tmp string, opts Options) (revisi
 		args = append(args, "--depth", history(opts.History))
 	}
 	args = append(args, "--", target, "/work/repo")
-	var envFile string
-	if token := tokenFor(target); token != "" {
+	if auth := gitauth.Config(target); len(auth) != 0 {
 		f, err := os.CreateTemp("", "repyy-git-env-*")
 		if err != nil {
-			return "", err
+			return err
 		}
-		envFile = f.Name()
+		envFile := f.Name()
 		defer func() {
 			if err := os.Remove(envFile); err != nil && !os.IsNotExist(err) {
-				fetchErr = errors.Join(fetchErr, errors.New("temporary authentication file cleanup failed; credentials may remain in the system temporary directory"))
+				cloneErr = errors.Join(cloneErr, errors.New("temporary authentication file cleanup failed; credentials may remain in the system temporary directory"))
 			}
 		}()
-		basic := base64.StdEncoding.EncodeToString([]byte("x-access-token:" + token))
-		u, _ := url.Parse(target)
-		contents := "GIT_CONFIG_NOSYSTEM=1\nGIT_CONFIG_GLOBAL=/dev/null\nGIT_TERMINAL_PROMPT=0\nGIT_CONFIG_COUNT=1\nGIT_CONFIG_KEY_0=http.https://" + strings.ToLower(u.Hostname()) + "/.extraHeader\nGIT_CONFIG_VALUE_0=Authorization: Basic " + basic + "\n"
+		contents := strings.Join(auth, "\n") + "\n"
 		if _, err := f.WriteString(contents); err != nil {
 			f.Close()
-			return "", err
+			return err
 		}
-		f.Close()
+		if err := f.Close(); err != nil {
+			return err
+		}
 		if err := os.Chmod(envFile, 0o600); err != nil {
-			return "", err
+			return err
 		}
 		args = append(args[:2], append([]string{"--env-file", envFile}, args[2:]...)...)
 	}
 	var fetchOutput limitedBuffer
 	if err := runDocker(ctx, args, &fetchOutput, &fetchOutput); err != nil {
-		return "", errors.New("sandbox fetch failed; check HTTPS URL, provider token, network, and Docker mount access")
+		if ctx.Err() != nil {
+			return err
+		}
+		return errors.New("sandbox fetch failed; check HTTPS URL, provider token, network, and Docker mount access")
 	}
 	if fetchOutput.tooLarge {
-		return "", errors.New("sandbox fetch output exceeded its limit")
+		return errors.New("sandbox fetch output exceeded its limit")
+	}
+	return nil
+}
+
+func fetch(ctx context.Context, image, target, tmp string, opts Options) (string, error) {
+	if err := clone(ctx, image, target, tmp, opts); err != nil {
+		return "", err
 	}
 	// Resolve the revision inside the container boundary; host Git never reads
 	// an untrusted checkout.
@@ -224,10 +217,13 @@ func fetch(ctx context.Context, image, target, tmp string, opts Options) (revisi
 	revArgs = append(revArgs, image, "-C", "/work/repo", "rev-parse", "HEAD")
 	var revOut limitedBuffer
 	err := runDocker(ctx, revArgs, &revOut, io.Discard)
+	if err != nil && ctx.Err() != nil {
+		return "", err
+	}
 	if err != nil || revOut.tooLarge {
 		return "", errors.New("sandbox could not resolve fetched revision")
 	}
-	revision = strings.TrimSpace(revOut.String())
+	revision := strings.TrimSpace(revOut.String())
 	if !gitRevision.MatchString(revision) {
 		return "", errors.New("sandbox returned an invalid fetched revision")
 	}
@@ -266,6 +262,9 @@ func runContainer(ctx context.Context, image, path string, remote bool, opts Opt
 	var stdout limitedBuffer
 	var stderr limitedBuffer
 	err := runDocker(ctx, args, &stdout, &stderr)
+	if err != nil && ctx.Err() != nil {
+		return model.RepoResult{}, err
+	}
 	if stdout.Len() == 0 && err != nil {
 		return model.RepoResult{}, errors.New("sandbox scan container failed; check Docker mount access, resources, or timeout")
 	}
@@ -279,7 +278,7 @@ func runContainer(ctx context.Context, image, path string, remote bool, opts Opt
 	dec.DisallowUnknownFields()
 	var report model.Report
 	if err := dec.Decode(&report); err != nil {
-		return model.RepoResult{}, fmt.Errorf("invalid sandbox JSON: %w", err)
+		return model.RepoResult{}, fmt.Errorf("invalid sandbox JSON: %w", redact.JSONError(err))
 	}
 	var extra any
 	if err := dec.Decode(&extra); err != io.EOF {
@@ -302,7 +301,8 @@ func runContainer(ctx context.Context, image, path string, remote bool, opts Opt
 		expectedExit = 2
 	} else {
 		for _, finding := range result.Findings {
-			if finding.Severity.Rank() >= model.SeverityHigh.Rank() {
+			severity := model.Severity(strings.ToLower(string(finding.Severity)))
+			if severity.Rank() >= model.SeverityHigh.Rank() {
 				expectedExit = 1
 				break
 			}
@@ -383,18 +383,22 @@ func runDocker(ctx context.Context, args []string, stdout, stderr io.Writer) err
 	name := filepath.Base(tmp.Name())
 	tmp.Close()
 	os.Remove(tmp.Name())
-	withName := append([]string{"run", "--name", name}, args[1:]...)
-	cmd := exec.CommandContext(ctx, "docker", withName...)
+	withName := append([]string{"run", "--name", name, "--pull=never"}, args[1:]...)
+	cmd := dockerCommand(ctx, withName...)
 	cmd.Stdout, cmd.Stderr = stdout, stderr
 	err = cmd.Run()
-	if ctx.Err() != nil {
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		if cmd.Process == nil {
+			return ctxErr
+		}
 		cleanupCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		cleanup := exec.CommandContext(cleanupCtx, "docker", "rm", "--force", name)
+		cleanup := dockerCommand(cleanupCtx, "rm", "--force", name)
 		cleanup.Stdout, cleanup.Stderr = io.Discard, io.Discard
 		if cleanupErr := cleanup.Run(); cleanupErr != nil {
-			err = errors.Join(err, errors.New("timed-out sandbox container cleanup failed; inspect Docker for remaining repyy containers"))
+			return errors.Join(ctxErr, errors.New("timed-out sandbox container cleanup failed; inspect Docker for remaining repyy containers"))
 		}
+		return ctxErr
 	}
 	return err
 }

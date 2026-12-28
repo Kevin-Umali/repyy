@@ -3,12 +3,14 @@ package sandbox
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Kevin-Umali/repyy/internal/intel"
 	"github.com/Kevin-Umali/repyy/internal/model"
@@ -82,6 +84,16 @@ func setWorkerOutput(t *testing.T, report model.Report, exit int) {
 
 func TestPreflightRequiresPinnedAvailableImage(t *testing.T) {
 	installFakeDocker(t)
+
+	t.Run("tagged image", func(t *testing.T) {
+		t.Setenv("FAKE_DOCKER_MODE", "inspect")
+		if err := Preflight(context.Background(), Options{Image: validImage(), Version: "1"}); err != nil {
+			t.Fatalf("matching pinned image: %v", err)
+		}
+		if err := Preflight(context.Background(), Options{Image: validImage(), Version: "v2"}); err == nil {
+			t.Error("accepted version mismatch")
+		}
+	})
 
 	t.Run("missing image", func(t *testing.T) {
 		if err := Preflight(context.Background(), Options{}); err == nil || !strings.Contains(err.Error(), "image is unavailable") {
@@ -158,6 +170,7 @@ func TestRunContainerRejectsMalformedOversizedAndTrailingJSON(t *testing.T) {
 		want string
 	}{
 		{name: "malformed", out: "{not json", want: "invalid sandbox JSON"},
+		{name: "unknown field", out: `{"token=inert-field":true}`, want: "invalid sandbox JSON"},
 		{name: "trailing", out: "{} {}", want: "trailing JSON data"},
 	}
 	for _, tc := range cases {
@@ -168,6 +181,9 @@ func TestRunContainerRejectsMalformedOversizedAndTrailingJSON(t *testing.T) {
 			_, err := runContainer(context.Background(), validImage(), "/tmp/repository", false, Options{})
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("runContainer() error = %v, want %q", err, tc.want)
+			}
+			if strings.Contains(err.Error(), "inert-field") {
+				t.Error("worker data appeared in the rejection message")
 			}
 		})
 	}
@@ -201,6 +217,8 @@ func TestRunContainerRequiresExitStatusToMatchReport(t *testing.T) {
 		wantErr   bool
 	}{
 		{name: "high finding exit one", severity: model.SeverityHigh, exit: 1},
+		{name: "mixed-case high finding", severity: "HiGh", exit: 1},
+		{name: "mixed-case exit mismatch", severity: "HiGh", exit: 0, wantErr: true},
 		{name: "report error exit two", reportErr: "worker failed", exit: 2},
 		{name: "mismatched exit", severity: model.SeverityHigh, exit: 0, wantErr: true},
 	}
@@ -247,9 +265,24 @@ func TestRemoteFetchAndScanHaveSeparateNetworkAndAuthentication(t *testing.T) {
 	requireUnix(t)
 	dir := t.TempDir()
 	script := `#!/bin/sh
+if [ -n "$GITHUB_TOKEN$GH_TOKEN$GITLAB_TOKEN$BITBUCKET_TOKEN" ]; then
+  printf 'unexpected provider variable\n' >> "$FAKE_LOG_DIR/ambient"
+fi
 case "$*" in
-  *clone*) printf '%s\n' "$@" > "$FAKE_LOG_DIR/fetch" ;;
-  *rev-parse*) printf '%s\n' "$@" > "$FAKE_LOG_DIR/revision"; printf '%040d\n' 0 ;;
+  *clone*)
+    printf '%s\n' "$@" > "$FAKE_LOG_DIR/fetch"
+    while [ "$#" -gt 1 ]; do
+      if [ "$1" = --env-file ]; then
+        [ -s "$2" ] || exit 1
+        printf '%s\n' "$2" > "$FAKE_LOG_DIR/auth-path"
+        break
+      fi
+      shift
+    done ;;
+  *rev-parse*)
+    IFS= read -r auth < "$FAKE_LOG_DIR/auth-path"
+    if [ -f "$auth" ]; then : > "$FAKE_LOG_DIR/retained-auth"; fi
+    printf '%s\n' "$@" > "$FAKE_LOG_DIR/revision"; printf '%040d\n' 0 ;;
   *) printf '%s\n' "$@" > "$FAKE_LOG_DIR/scan"; printf '%s' "$FAKE_DOCKER_STDOUT" ;;
 esac
 `
@@ -259,10 +292,19 @@ esac
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	t.Setenv("FAKE_LOG_DIR", dir)
 	t.Setenv("GITHUB_TOKEN", "inert-provider-token")
+	t.Setenv("GH_TOKEN", "inert-gh-cli")
+	t.Setenv("GITLAB_TOKEN", "inert-other-token")
+	t.Setenv("BITBUCKET_TOKEN", "inert-unused-token")
 	setWorkerOutput(t, validReport(), 0)
 	result, err := Scan(context.Background(), "https://github.com/example/fixture", Options{Image: validImage(), Version: "v1"})
 	if err != nil {
 		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "ambient")); !os.IsNotExist(err) {
+		t.Error("Docker inherited raw provider variables")
+	}
+	if _, err := os.Stat(filepath.Join(dir, "retained-auth")); !os.IsNotExist(err) {
+		t.Error("authentication file remained after the networked fetch stage")
 	}
 	for _, stage := range []string{"fetch", "revision", "scan"} {
 		data, err := os.ReadFile(filepath.Join(dir, stage))
@@ -270,6 +312,9 @@ esac
 			t.Fatal(err)
 		}
 		args := string(data)
+		if !strings.Contains(args, "--pull=never\n") {
+			t.Errorf("%s can implicitly pull a missing image", stage)
+		}
 		if strings.Contains(args, "inert-provider-token") {
 			t.Fatal("credential exposed in Docker arguments")
 		}
@@ -291,5 +336,38 @@ esac
 	}
 	if result.Isolation.FetchNetwork != "bridge" || result.Isolation.ScanNetwork != "none" {
 		t.Fatal("reported network boundary is inaccurate")
+	}
+	const alternate = "https://github.com:8443/example/fixture"
+	result, err = Scan(context.Background(), alternate+".git", Options{Image: validImage(), Version: "v1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Source == nil || result.Source.RepositoryURL != alternate {
+		t.Error("alternate HTTPS origin was relabeled as the public provider")
+	}
+	args, err := os.ReadFile(filepath.Join(dir, "fetch"))
+	if err != nil || !strings.Contains(string(args), alternate+".git") || strings.Contains(string(args), "--env-file") {
+		t.Fatal("alternate HTTPS origin did not receive a separate unauthenticated fetch")
+	}
+}
+
+func TestTimedOutScanReportsFailedContainerCleanup(t *testing.T) {
+	requireUnix(t)
+	dir := t.TempDir()
+	script := `#!/bin/sh
+case "$1" in
+  run) exec /bin/sleep 5 ;;
+  rm) exit 1 ;;
+esac
+`
+	if err := os.WriteFile(filepath.Join(dir, "docker"), []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	_, err := runContainer(ctx, validImage(), dir, false, Options{})
+	if !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), "cleanup failed") {
+		t.Errorf("timeout or cleanup failure was lost: %v", err)
 	}
 }
